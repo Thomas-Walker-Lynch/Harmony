@@ -136,7 +136,7 @@
       </p>
 
       <ol>
-        <li><RT·term>administrator</RT·term>, in <RT·code>$REPO_HOME</RT·code>: <RT·code>git</RT·code>, such as <RT·code>git apply</RT·code> and <RT·code>git commit</RT·code>, and the scripts that repair or migrate the project's data.</li>
+        <li><RT·term>administrator</RT·term>, in <RT·code>$REPO_HOME</RT·code>: <RT·code>git</RT·code>, such as <RT·code>git commit</RT·code>, and the passes handed to the project, each of which applies its patch and makes any change to the project's data (see <RT·code>handing-over-work_numbered-pass.html</RT·code>).</li>
         <li><RT·term>developer</RT·term>, in <RT·code>$REPO_HOME/developer</RT·code>: <RT·code>build</RT·code> and <RT·code>promote</RT·code>.</li>
         <li><RT·term>tester</RT·term>, in <RT·code>$REPO_HOME/tester</RT·code>: the tests, run on what was promoted to <RT·code>consumer</RT·code>.</li>
         <li>a shell under no role, in <RT·code>$REPO_HOME/scratchpad</RT·code>, for running the installed program as its users do.</li>
@@ -148,7 +148,7 @@
       </p>
 
       <p>
-        Files handed to the project, such as patches and the scripts that come with them, are put in <RT·code>$REPO_HOME/scratchpad</RT·code>, which git ignores, so they never end up in the repository. The administrator applies a patch from there, <RT·code>git apply scratchpad/&lt;name&gt;.patch</RT·code>, and runs a script from there, <RT·code>scratchpad/&lt;name&gt;</RT·code>.
+        Files handed to the project, such as a pass's patch and the program that applies it, are put in <RT·code>$REPO_HOME/scratchpad</RT·code>, which git ignores, so they never end up in the repository. The administrator runs a pass from the top of the project, <RT·code>./scratchpad/pass_&lt;N&gt; run</RT·code>, and the pass applies its own patch.
       </p>
 
       <p>
@@ -187,7 +187,7 @@
       </RT·code>
 
       <p>
-        <RT·code>setup</RT·code> starts the role's shell inside the buffer's shell, in the role's directory; <RT·code>exit</RT·code> leaves it, back to the shell the buffer started with. A buffer already open is renamed with <RT·code>M-x rename-buffer</RT·code>. The shell under no role is made the same way, named <RT·code>run</RT·code>, with <RT·code>cd ~/project/Jizo/scratchpad</RT·code> and no <RT·code>setup</RT·code>.
+        <RT·code>setup</RT·code> starts the role's shell inside the buffer's shell, in the role's directory, or for the administrator in <RT·code>$REPO_HOME</RT·code>; <RT·code>exit</RT·code> leaves it, back to the shell the buffer started with. A buffer already open is renamed with <RT·code>M-x rename-buffer</RT·code>. The shell under no role is made the same way, named <RT·code>run</RT·code>, with <RT·code>cd ~/project/Jizo/scratchpad</RT·code> and no <RT·code>setup</RT·code>.
       </p>
 
       <h2>The role's environment in Emacs</h2>
@@ -217,7 +217,7 @@
       </RT·code>
 
       <p>
-        As each buffer holds one role's work, <RT·code>M-r build</RT·code> in the developer's buffer finds builds, and <RT·code>M-r apply</RT·code> in the administrator's finds the patches applied, with nothing of the other roles among them.
+        As each buffer holds one role's work, <RT·code>M-r build</RT·code> in the developer's buffer finds builds, and <RT·code>M-r pass_</RT·code> in the administrator's finds the passes run, with nothing of the other roles among them.
       </p>
 
       <h2>The working directory</h2>
