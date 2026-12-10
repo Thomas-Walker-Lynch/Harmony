@@ -1,0 +1,1042 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <title>Account-Tree 5.0 Design</title>
+    <script>
+      {
+        let dirpr_library = null;
+        try{ dirpr_library = localStorage.getItem("RT.dirpr_library"); }catch(e){}
+        window.RT = window.RT || {};
+        RT.dirpr_library = RT.dirpr_library || dirpr_library || "https://style.ReasoningTechnology.com/Manuscript";
+        document.write('<script src="' + RT.dirpr_library + '/Core/RT-Manuscript_make.js"><\/script>');
+      }
+    </script>
+    <script>
+      window.RT.theme_preference('inverse_wheat');
+      window.RT.load('Layout/paginate');
+      window.RT.load('Layout/article_tech_ref');
+      window.RT.load('Element/theme_selector');
+    </script>
+  </head>
+  <body>
+    <RT·theme-selector></RT·theme-selector>
+    <RT·article>
+      <RT·title
+        author="Thomas Walker Lynch"
+        date="2026-11-19"
+        title="Account-Tree 5.0 Design">
+      </RT·title>
+
+      <RT·TOC level="1"></RT·TOC>
+
+      <h1>Purpose</h1>
+
+      <p>
+        Account-Tree keeps light containers made of Linux accounts. A person's work is divided among accounts, each with its own files and processes, so that a web browser, an email program and a development project cannot read each other's files, without the cost of a virtual machine. This document gives the design as it is currently envisioned, for the standard numbered 5.0. It covers the accounts, the storage that keeps their data, the systems the storage is attached to, the databases, the requests through which accounts and mounts are changed, entering an account, shares, the programs that make them, and the transfer still to be built. Sound has a document of its own, <RT·code>design_audio.html</RT·code>. Where a decision is still open it is marked as open. Where the code does not yet do what the design describes, the text says so, and the section State of the code gathers every such place, with the known defects, so that a reader starting a session learns from this document what the code does. The features planned for later standards are listed at the end.
+      </p>
+
+      <p>
+        <RT·code>document/doc_2.html</RT·code> gives the reasoning behind the flat home directories. It was written in the earlier terms described below, and it also proposed views, idmapped mounts through which a parent account sees its child accounts' files as its own. This design has set views aside, for the reasons given under Transfer.
+      </p>
+
+      <h1>Ontology</h1>
+
+      <h2>Why the terms changed</h2>
+
+      <p>
+        The project was called SubU, for subordinate user, and spoke of a MasU, a master user, owning its SubUs. In Linux the word user is overloaded. It names the person at the keyboard, human or AI, and it names the account in <RT·code>/etc/passwd</RT·code> that the person uses, as in <RT·code>useradd</RT·code> and user name. The two are different things: one person uses many accounts, and an account has no will of its own. The design came to need the difference everywhere. Two accounts of one person are not the same account, while an account on a system and an account in a storage database can be one account in two places. With one word for both, every sentence about them was ambiguous.
+      </p>
+
+      <p>
+        The MasU and SubU terms had a second fault. Some passages spoke as though there were one MasU at the top, and others as though every SubU could be a MasU. Both were true, because master and subordinate are relative, but the terms gave no word for the top, or for an account with nothing below it.
+      </p>
+
+      <p>
+        So the word user is dropped. A person is the agent; an account is the account. The structure is described in the terms of a tree, which are relative where they should be and fixed where they should be. The project is renamed Account-Tree, for what it keeps, and SubU and MasU are retired. The word user survives only in names the project does not own: uid, which is short for user id, <RT·code>useradd</RT·code> and <RT·code>userdel</RT·code>, and the kernel's user namespaces.
+      </p>
+
+      <h2>The account tree</h2>
+
+      <p>
+        Every account on a system has one parent, and root is at the top. In Linux root already administers every account, so making root the top of the tree describes what is already so, and the tree fits into Linux without changing its shape. Root keeps its one meaning.
+      </p>
+
+      <ul>
+        <li><RT·term>person</RT·term>: the agent who logs in and owns data in the world, human or AI.</li>
+        <li><RT·term>account</RT·term>: a Linux account, with its own uid, home, processes and sessions.</li>
+        <li><RT·term>account tree</RT·term>: the accounts of a system, with root at the top.</li>
+        <li><RT·term>parent account</RT·term>: the account directly above an account. <RT·term>child account</RT·term>: an account directly below one.</li>
+        <li><RT·term>login account</RT·term>: a child account of root.</li>
+        <li><RT·term>leaf account</RT·term>: an account with no child accounts.</li>
+      </ul>
+
+      <p>
+        Every account is entered through its parent. Root enters its child accounts through the system's login programs, the display manager, <RT·code>login</RT·code> at the console and <RT·code>sshd</RT·code>, which run as root and start a session for a person who gives a password or a key. A login account enters its child accounts through Account-Tree's request gate, which starts sessions and programs in them; an account below a login account has no password, and the login programs do not enter it. The rule is the same at every level of the tree. Only the means differ, and the means for root's children are the ones Linux already has.
+      </p>
+
+      <p>
+        A parent account reaches a child account's files through a transfer, in which each file is read by a process under the account that owns it and written by a process under the account that is to own it. Transfer is described below.
+      </p>
+
+      <p>
+        An account's name is its parent's name, the middle dot, and its own short name: <RT·code>Thomas·developer·scratch</RT·code> is a child of <RT·code>Thomas·developer</RT·code>, which is a child of the login account <RT·code>Thomas</RT·code>, which is a child of root. In identifiers the wider category comes first, so prose says child account and parent account, and code says <RT·code>account_child</RT·code> and <RT·code>account_parent</RT·code>.
+      </p>
+
+      <h1>Term</h1>
+
+      <ul>
+        <li><RT·term>storage</RT·term>: a persistent storage device carrying accounts' data, such as the SSD inside a laptop or an encrypted USB drive. Its root is the directory it is mounted at. A storage can be moved between machines.</li>
+        <li><RT·term>Account-Tree directory</RT·term>: the directory <RT·code>&lt;storage root&gt;/home/Account-Tree</RT·code>, holding the storage database and the accounts' homes. On the disk a system runs from it is <RT·code>/home/Account-Tree</RT·code>. Account-Tree_admin is given a storage's root to name a storage, and finds the Account-Tree directory below it.</li>
+        <li><RT·term>system</RT·term>: an installed, running Linux, with its own <RT·code>/etc/passwd</RT·code>, its own uid numbering, and its own <RT·code>/home</RT·code>, into which the accounts kept on attached storage are mounted.</li>
+        <li><RT·term>system account</RT·term>: an account in a system's <RT·code>/etc/passwd</RT·code>. <RT·term>storage account</RT·term>: an account in a storage database.</li>
+        <li><RT·term>storage database</RT·term>: the SQLite database in an Account-Tree directory, describing the storage accounts kept on that storage.</li>
+        <li><RT·term>system database</RT·term>: the SQLite database at <RT·code>/var/lib/Account-Tree/system.sqlite3</RT·code>, a system's own record. Its system map is the authority for which storage accounts are the same accounts as system accounts.</li>
+        <li><RT·term>database uuid</RT·term>: the random identifier a storage database is given when it is made. It names the database, not the storage: a copy of the database carries it too. It is not the storage uuid that a file system is given when it is formatted, which Account-Tree does not use.</li>
+        <li><RT·term>system uuid</RT·term>: the random identifier a system database is given when it is made, which names the system.</li>
+        <li><RT·term>database uid</RT·term>: a storage account's uid in its storage database's own numbering. The account's files on the storage carry it.</li>
+        <li><RT·term>system uid</RT·term>: a system account's uid, in <RT·code>/etc/passwd</RT·code>.</li>
+        <li><RT·term>account specifier</RT·term>: the name of an account in one place: <RT·code>system &lt;host name&gt; &lt;system account&gt;</RT·code>, or <RT·code>storage &lt;dirp_storage&gt; &lt;storage account&gt;</RT·code>.</li>
+        <li><RT·term>same account</RT·term>: two account specifiers that name one account in two places. The system map records which system accounts are the same accounts as which storage accounts.</li>
+        <li><RT·term>current account</RT·term>: the account a program runs under. A program started in a session that <RT·code>enter</RT·code> began runs under the entered account, which is then its current account.</li>
+        <li><RT·term>share</RT·term>: the membership of one account in the own group of another, through which the first reaches what the second gives its group. Shares are kept in the storage database.</li>
+        <li><RT·term>transfer</RT·term>: a list, copy or move of files between two accounts, made by a reader under the source account and a writer under the target account.</li>
+        <li><RT·term>bus</RT·term>: a summing node in a login account's sound, with a gather end and a broadcast end, to which accounts holding permits connect their programs; see <RT·code>design_audio.html</RT·code>.</li>
+        <li><RT·term>grant</RT·term>: a login account's grant of sound, which the system issues and revokes; see <RT·code>design_audio.html</RT·code>.</li>
+        <li><RT·term>permit</RT·term>: an account's permit for one end of one bus, or one device, which an account above it issues and revokes; see <RT·code>design_audio.html</RT·code>.</li>
+        <li><RT·term>request</RT·term>: what a person asks of Account-Tree, such as making a child account. A request is an instruction of the request language, given in a journal to the request gate.</li>
+        <li><RT·term>gate</RT·term>, <RT·term>guard</RT·term>, <RT·term>interpreter</RT·term>: Man-In-Grey's parts. A journal given to a gate is checked by its guard, and played by its interpreter only when the guard approves it. The gate invoking account is the account that started the gate, which the kernel reports as its real uid; the gate owner account is the one whose effective uid the guard and interpreter run with. <RT·code>Man-In-Grey.html</RT·code> gives the design.</li>
+        <li><RT·term>database account</RT·term>: the system account <RT·code>Account-Tree</RT·code>, which is to own Account-Tree's databases and be the only account that opens them, besides root. It is to hold no other privilege. Not yet built; see The database account.</li>
+        <li><RT·term>answer</RT·term>: the result one interpreter hands back to the program that invoked its gate, on descriptor 3, which that program checks before it acts on it. Descriptor 3 is a Unix socket, so a result carries open descriptors as well as bytes.</li>
+        <li><RT·term>unmanaged account</RT·term>: an account Account-Tree does not manage, such as root, a service's account, or an account made with <RT·code>useradd</RT·code> by hand.</li>
+      </ul>
+
+      <p>
+        In this document, in <RT·code>design_audio.html</RT·code> and in the code, <em>grant</em> and <em>permit</em> are nouns and never verbs. A grant or a permit is <em>issued</em>, <em>held</em> and <em>revoked</em>; nothing is "granted" or "permitted". The verbs are shared, and the noun says which is meant.
+      </p>
+
+      <h1>Account and name</h1>
+
+      <h2>Account name</h2>
+
+      <p>
+        The middle dot (U+00B7, written <RT·code>·</RT·code>) is not permitted in a short name, so a full name divides in exactly one way, and the conventional characters <RT·code>_</RT·code>, <RT·code>-</RT·code> and <RT·code>.</RT·code> remain free for use in names. It lies outside the POSIX portable character set. Making an account needs the <RT·code>--badname</RT·code> flag of <RT·code>useradd</RT·code>, and a tool that checks account names against the portable set needs its check widened. In UTF-8 the middle dot is two bytes; an account name is limited to 238 bytes, as Name length explains. pkg-config prints paths holding the middle dot in a form that is not valid UTF-8; builds that pass such paths through pkg-config need the workaround given in <RT·code>shared/project-dependency/Python.org</RT·code>.
+      </p>
+
+      <p>
+        The name <RT·code>Account-Tree</RT·code> is reserved, because on a running system <RT·code>/home/Account-Tree</RT·code> holds Account-Tree's own files. A system account made for a branch of a storage database is named with a tilde and eight hex digits, as <RT·code>Thomas·try~a7b3247f</RT·code>, described under Copies. That is a default, not a rule on names: the system map, not the name, records which system accounts belong to a branch.
+      </p>
+
+      <p>
+        No part of a name is <RT·code>.</RT·code> or <RT·code>..</RT·code>, which name the current account and its parent when a name is typed. <RT·code>Common.valid_name</RT·code> refuses them. An account named <RT·code>..</RT·code> would have <RT·code>/home/..</RT·code>, which is <RT·code>/</RT·code>, for its home.
+      </p>
+
+      <h2>Character rule</h2>
+
+      <p>
+        What each layer of a Linux system allows in an account name:
+      </p>
+
+      <table>
+        <tr><th>Layer</th><th>Allowed</th><th>Refused</th></tr>
+        <tr><td>kernel</td><td>no names, only uids</td><td></td></tr>
+        <tr><td><RT·code>/etc/passwd</RT·code> and the C library</td><td>any bytes</td><td>NUL, the C string's end; <RT·code>:</RT·code>, the field separator; newline, the record separator</td></tr>
+        <tr><td>NSS modules (sssd, winbindd)</td><td>UTF-8, spaces, <RT·code>@</RT·code>, <RT·code>\</RT·code></td><td>NUL, <RT·code>:</RT·code>, newline</td></tr>
+        <tr><td>systemd, relaxed mode</td><td>UTF-8, inner spaces, punctuation; no length limit</td><td>control characters, <RT·code>:</RT·code>, <RT·code>/</RT·code>, the empty name, <RT·code>.</RT·code> and <RT·code>..</RT·code>, a name of digits only or of <RT·code>-</RT·code> and digits, leading or trailing white space</td></tr>
+        <tr><td>POSIX</td><td><RT·code>A-Z a-z 0-9 . _ -</RT·code></td><td>a leading <RT·code>-</RT·code></td></tr>
+        <tr><td>systemd, strict mode</td><td><RT·code>A-Z a-z 0-9 _ -</RT·code></td><td>a leading digit or <RT·code>-</RT·code>; more than 31 bytes</td></tr>
+        <tr><td><RT·code>useradd</RT·code>, by default</td><td><RT·code>a-z 0-9 _ -</RT·code>, and a trailing <RT·code>$</RT·code> for Samba machine accounts</td><td>upper case, <RT·code>.</RT·code>, a leading digit or <RT·code>-</RT·code></td></tr>
+      </table>
+
+      <p>
+        A leading <RT·code>-</RT·code> is refused because a command would read the name as an option: <RT·code>chown -r file</RT·code> takes <RT·code>-r</RT·code> for a flag, not a user. A <RT·code>.</RT·code> inside a name is legal but awkward, as the old <RT·code>chown user.group</RT·code> syntax splits on it. systemd uses strict mode for the accounts its own components make, through sysusers and homed, and relaxed mode for accounts made by other programs, which it meets in logind and in the <RT·code>User=</RT·code> setting of a unit. Account-Tree's names, with the middle dot, pass the relaxed mode and fail the others, so Account-Tree makes its accounts with <RT·code>useradd --badname</RT·code>, and systemd meets them in relaxed mode only.
+      </p>
+
+      <h2>Name length</h2>
+
+      <p>
+        An account name is at most 238 bytes, <RT·code>Common.NAME__BYTE_MAX</RT·code>. A name is a directory name, of the home on the storage and of the mount point in <RT·code>/home</RT·code>, so it is at most <RT·code>NAME_MAX</RT·code>, 255 bytes; a deallocated home is kept as <RT·code>&lt;name&gt;.&lt;YYYYmmddTHHMMSSZ&gt;</RT·code>, 17 bytes longer, which leaves 238. A longer name is refused, never shortened: <RT·code>Common.valid_name</RT·code> refuses it in the guard's language check and again when the account is made. A shortened name could be the name of another account, an ancestor's among them, so cutting is the danger to guard against.
+      </p>
+
+      <p>
+        The system has its own limits. The kernel knows only uids, and systemd sets no limit on the accounts it meets in relaxed mode. The <RT·code>utmp</RT·code> login records have a 32-byte name field and cut a longer name; Account-Tree does not read them, and openSUSE keeps its login records with <RT·code>wtmpdb</RT·code> and <RT·code>lastlog2</RT·code> instead, which have no fixed field. <RT·code>useradd</RT·code> refuses a name it will not take rather than cut it: on IdealX, openSUSE's <RT·code>useradd --badname</RT·code> took a name of 106 bytes, while the shadow suite 4.13 of the test system refuses a name past 32 bytes. When <RT·code>useradd</RT·code> refuses, the storage account made a moment before is taken back, <RT·code>Storage.storage_account__undo</RT·code>: its row is deleted, its database uid retired, and its empty home removed, so the name can be tried again and no account is left that no system can reach.
+</p>
+
+      <h2>Name relative to the current account</h2>
+
+      <p>
+        A person names an account to Account-Tree relative to the current account, or absolutely, from root, with a leading middle dot. A relative name is the current account's name, the middle dot, and the text given; under root it is the text given. The middle dot alone names root. A trailing middle dot is refused, because it is reserved to name the container of an account's child accounts. Run under <RT·code>Thomas</RT·code>:
+      </p>
+
+      <RT·code>
+        developer              Thomas·developer
+        developer·build        Thomas·developer·build
+        Thomas                 Thomas·Thomas, a child account named Thomas
+        ·Thomas                Thomas
+        ·Thomas·developer      Thomas·developer
+        ·                      root
+        .                      Thomas, the current account
+        ..                     root, its parent
+      </RT·code>
+
+      <p>
+        The parts of a name are read in turn, as the parts of a path are: <RT·code>.</RT·code> stays and <RT·code>..</RT·code> goes up one. Run under <RT·code>Thomas·developer</RT·code>, <RT·code>..</RT·code> is <RT·code>Thomas</RT·code> and <RT·code>..·browser</RT·code> is <RT·code>Thomas·browser</RT·code>, a sibling. A command that takes an account requires one, so the current account is named <RT·code>.</RT·code>, as in <RT·code>Account-Tree window .</RT·code>. Bash leaves <RT·code>.</RT·code> and <RT·code>..</RT·code> as they are; it would rewrite a <RT·code>~</RT·code>, which in any case marks a branch's system account.
+      </p>
+
+      <p>
+        Relative names follow the current account through <RT·code>enter</RT·code>: in a session of <RT·code>Thomas·developer</RT·code>, <RT·code>build</RT·code> names <RT·code>Thomas·developer·build</RT·code>. <RT·code>AccountTree.account_name__expand</RT·code> makes the expansion and <RT·code>AccountTree.account_name__specifier</RT·code> writes a full name back in absolute form. <RT·code>Account-Tree current</RT·code> prints the current account absolutely, so a script started in a session learns where it is. The request gate is given full names: the person's program expands a name before it composes a journal, against its current account, which is the gate invoking account.
+      </p>
+
+      <h2>Identity of an account</h2>
+
+      <p>
+        A storage account has an identity in its storage database, and, when the storage is attached to a running system, an extended identity on that system.
+      </p>
+
+      <p>
+        In its storage database, an account is identified by the database uuid together with its database uid. Its files on the storage are owned by that database uid, and root, mounting the storage by hand without Account-Tree, sees that database uid on them. This pair is all the storage database needs to identify the account.
+      </p>
+
+      <p>
+        On a running system, the account also needs a system uid, because that numbering is the one <RT·code>/etc/passwd</RT·code> and the kernel use there. A row of the system map gives it: the row pairs the storage account's identity with a system account. The account's extended identity is its identity in its storage database, joined through the system map to the system.
+      </p>
+
+      <h1>Storage and system</h1>
+
+      <h2>Storage layout</h2>
+
+      <p>
+        Every storage has the same layout under its root, where the root is the directory the storage is mounted at: <RT·code>/</RT·code> for the disk a system runs from, or a mount point such as <RT·code>/mnt/Eagle</RT·code> for a drive plugged in. Its Account-Tree directory is <RT·code>home/Account-Tree</RT·code> under the root, so <RT·code>/home/Account-Tree</RT·code> or <RT·code>/mnt/Eagle/home/Account-Tree</RT·code>.
+      </p>
+
+      <RT·code>
+        home/Account-Tree/                                      the Account-Tree directory, root's, mode 0700
+        home/Account-Tree/database.sqlite3                      the storage database, root's, mode 0600
+        home/Account-Tree/account-data/                         root's, mode 0700
+        home/Account-Tree/account-data/&lt;name&gt;               the home of each storage account, by name
+        home/Account-Tree/account-data/&lt;name&gt;/workspace     where the person works, the home's owner, group and permission bits
+        home/Account-Tree/account-deallocated/                  root's, mode 0700
+        home/Account-Tree/account-deallocated/&lt;name&gt;.&lt;time&gt;  the home of a deallocated account, which only the administrator removes
+        home/&lt;other&gt;                                         anything else, such as the homes of unmanaged accounts
+      </RT·code>
+
+      <p>
+        Everything Account-Tree keeps on a storage is under its Account-Tree directory, so the storage can carry other things beside it, and the storage database sits with the data it describes. <RT·code>account-data</RT·code> holds the accounts' homes; on a running system each is reached through an idmapped mount at <RT·code>/home/&lt;system account&gt;</RT·code>. A deallocated account's home is moved to <RT·code>account-deallocated</RT·code>, its name followed by the UTC time of the move, so the name can be given to a new account while the old files remain. An account named <RT·code>database</RT·code> cannot collide with anything of Account-Tree's, because homes are a level below.
+      </p>
+
+      <p>
+        Each home is made with a <RT·code>workspace</RT·code> in it, the directory the person works in, since the home itself fills with what programs keep there. The workspace takes the home's owner, group and permission bits, so a home shared by group permission has a workspace shared the same way. It is made on the storage, in <RT·code>account-data</RT·code>, and not through <RT·code>/home/&lt;name&gt;</RT·code>: that mount is idmapped, and a directory root made through it would be owned by a uid the map does not carry. <RT·code>Account-Tree_admin workspace make &lt;system account&gt; ...</RT·code> adds a workspace to accounts made before homes had one, and leaves one already there alone.
+      </p>
+
+      <p>
+        The database account, once built, divides the Account-Tree directory with root. SQLite writes a journal file beside a database while a transaction is open, so the account that writes a database needs to write the directory it is in; the database then moves into a directory of its own, <RT·code>database/</RT·code>, owned by the database account, mode 0700, and everything else stays root's. The database account passes through the Account-Tree directory, given mode 0711, to reach its directory, but cannot enter <RT·code>account-data</RT·code>, so it cannot rename, move or read a home. A root interpreter that checks a home's owner on disk is then checking something the database account could not have arranged; see Answer check.
+      </p>
+
+      <p>
+        On the disk a system runs from, Account-Tree's files are therefore under <RT·code>/home</RT·code>, beside the homes of unmanaged accounts. Distributions already keep <RT·code>/home</RT·code> apart from the operating system: openSUSE on btrfs makes it a subvolume outside the root snapshots, so a rollback of the root leaves it alone, and installers on other file systems commonly offer it as a partition of its own, kept when the system is reinstalled. Account-Tree's files inherit this without depending on any file system. Were they on the root file system, a rollback of the root would roll back the storage database and the accounts' files with it.
+      </p>
+
+      <p>
+        A tool that walks <RT·code>/home</RT·code> sees each mounted account's files twice: at <RT·code>/home/&lt;system account&gt;</RT·code>, and at <RT·code>/home/Account-Tree/account-data/&lt;name&gt;</RT·code>. A bind mount of the same file system reports the same device number, so options such as <RT·code>rsync -x</RT·code> do not stop at the mount. A backup of <RT·code>/home</RT·code> excludes one of the two.
+      </p>
+
+      <h2>Every storage is the same</h2>
+
+      <p>
+        A storage is a repository of accounts' data, whether it is built into the machine or plugged in, and a machine can have several. The SSD inside a laptop is attached at boot, before any login, in the same way a USB drive is attached when it is plugged in. Taken out of the laptop and put into a USB enclosure, the same SSD can be attached to another machine, and its accounts used there.
+      </p>
+
+      <h2>Copy and branch</h2>
+
+      <p>
+        The database uuid names the database, not the storage it is on. A copy of an Account-Tree directory, made for a backup or an archive, carries the same database uuid, and is the same database until one of the two is changed. Because an Account-Tree directory can be anywhere, an archive kept at <RT·code>/&lt;storage name&gt;/&lt;date&gt;/home/Account-Tree</RT·code> can be attached by giving <RT·code>/&lt;storage name&gt;/&lt;date&gt;</RT·code> as the storage's root.
+      </p>
+
+      <p>
+        A storage moved between systems, plugged into a desktop, then a laptop, then the desktop again, is the ordinary case. A copy used apart from its original is the case to notice: a storage restored from a backup after the first was lost, or a lost drive found again after work went on on its replacement. The record of transactions tells these apart, as git's history does:
+      </p>
+
+      <ul>
+        <li>Every attach and every detach is a transaction in the storage database, which updates its <RT·code>system_seen</RT·code> row. Two copies used apart therefore have different heads, even when no account was made or changed on either. A detach is not recorded when the drive was pulled out before unplug could write to it; the next attach finds the head it last recorded.</li>
+        <li>The system records every head of each storage database it sees, in its <RT·code>storage_head__seen</RT·code> table: when one of its accounts is made the same account as a system account, and at each attach and detach.</li>
+      </ul>
+
+      <p>
+        At attach, the storage's record is compared with those heads:
+      </p>
+
+      <ul>
+        <li><em>new</em>: no head of it has been seen here. It attaches without comment.</li>
+        <li><em>forward</em>: its record holds the last head seen. It is the storage seen before, moved on, perhaps on another system. It attaches without comment. The system does not care how far along the storage has gone, only that it has not gone back, or sideways.</li>
+        <li><em>backwards</em>: its head is one seen earlier, and another state of the database has been attached since. It is an older copy, or the other line of a branch.</li>
+        <li><em>sideways</em>: its record holds an earlier head seen, but not the last one. It is a branch, two copies each changed after they parted, or an older copy whose head this system never saw.</li>
+        <li><em>unrelated</em>: its record holds no head seen here; it parted before this system first saw it.</li>
+      </ul>
+
+      <p>
+        A storage gone backwards, sideways or unrelated is attached with a warning, and the warning and the kind are recorded. No one is kept from working: a person restoring from a backup attaches the restored storage and goes on, and its line becomes the one this system follows. Merging the two lines afterwards is done by hand in 5.0.
+      </p>
+
+      <p>
+        The two lines can also be kept apart, so that both can be attached at once and their files compared. <RT·code>attach &lt;dirp_storage&gt; branch</RT·code> makes the storage a branch: it gives the database a new database uuid, records in it the database it came from and the head they parted after, and makes a system account for each storage account that had one on the line it came from, named <RT·code>&lt;system account&gt;~&lt;eight hex digits&gt;</RT·code>. The eight digits begin the hash of the transaction that made the branch, which no other branch has, and which does not change as either line grows. The branch is then a storage database in its own right.
+      </p>
+
+      <p>
+        The same database attached twice would mount two homes at one place. When a storage's homes are already mounted from another copy of it, attach mounts nothing, and says to detach the other copy or attach this one as a branch.
+      </p>
+
+      <p>
+        Bringing two lines together again is a merge. For the storage database, a merge replays the transactions of one line onto the other where they do not conflict. For the accounts' files, it is the integration problem of 7.0, of which merging two lines of one storage is the simplest case.
+      </p>
+
+      <p>
+        These checks establish continuity, not authenticity. The hashes are not secret: they are in the storage database and the system database, and anyone who can read either can copy them into a fabricated database. Authenticity needs a secret, which is the subject of the keys planned for 6.0.
+      </p>
+
+      <h2>Uids are a storage database's own</h2>
+
+      <p>
+        The uids in a storage database are that database's own numbering. Files on the storage carry them. A storage database never adopts the uids of a system it is attached to; its accounts are mounted onto the system through idmapped mounts, which translate database uids to system uids as the files are used. A storage can therefore be moved from machine to machine without changing its files.
+      </p>
+
+      <p>
+        A storage database gives out database uids counting down from 1999999999, while systems give out system uids counting up from low numbers. A database uid is therefore not also the system uid of an account, and a file on a storage, seen without its mount, does not appear to belong to a system account it does not belong to, except in the cases given under Limit of a uid. The band 1879048192 to 2147352575 is left unused by systemd's allocation of uids, so a storage database has about 120 million database uids before it leaves the band. An account brought into Account-Tree from an existing one can keep its existing uid, with the keyword <RT·code>uid</RT·code> of <RT·code>account make</RT·code>; for that account the coincidence remains, behind the root-only directories of the Account-Tree directory.
+      </p>
+
+      <p>
+        A storage database never reuses a database uid. A database uid given up by a deallocated account stays retired, because files carrying it can remain on the storage, in a backup, or on another storage they were copied to.
+      </p>
+
+      <h2>Limit of a uid</h2>
+
+      <p>
+        Two numberings meet on a running system: database uids, on the files of storage, and system uids, in <RT·code>/etc/passwd</RT·code>. Each has limits, set by different parties, and each limit is checked where the party that sets it is known.
+      </p>
+
+      <p>
+        <em>The kernel.</em> Linux uids are 32 bits. 4294967295 is (uid_t)−1 and means no uid; 65534 is the overflow uid shown for a uid that cannot be mapped; neither is given out. A database uid is never used as a system uid. At run time it meets only the idmapped mount, which accepts any uid below 4294967295, so the kernel's limit is the same on every system and a storage moved between systems is unaffected by it.
+      </p>
+
+      <p>
+        <em>The file system.</em> ext4, xfs and btrfs store 32-bit uids. JFFS2 and Minix store 16 bits, and FAT and exFAT store none; such storage cannot carry Account-Tree accounts. This limit belongs to the storage and travels with it, so it is checked once, when the storage is made: <RT·code>storage make</RT·code> sets the owner of a test file to the first database uid, reads it back, and refuses the storage if the two differ. That check is not yet built.
+      </p>
+
+      <p>
+        <em>The system.</em> <RT·code>UID_MAX</RT·code> in <RT·code>/etc/login.defs</RT·code> bounds only the uids <RT·code>useradd</RT·code> picks on its own; Account-Tree gives the system uid. A system's range of system uids is set by <RT·code>system make</RT·code>, 2000 to 59999 by default, and is the system's own. A storage moved to a system with a smaller range keeps its database uids, since they never become that system's uids; the smaller range limits only how many of the storage's accounts the system can make system accounts for, and <RT·code>is-same-account</RT·code> reports when the range is used up.
+      </p>
+
+      <p>
+        <em>Where the two numberings can still meet.</em> A database uid equals the system uid of some account when:
+      </p>
+
+      <ul>
+        <li>an account was brought in with the keyword <RT·code>uid</RT·code> of <RT·code>account make</RT·code>, keeping its existing uid. This is deliberate.</li>
+        <li>a system's own range reaches into the band. <RT·code>system make</RT·code> refuses a range that reaches 1879048192.</li>
+        <li>accounts from outside Account-Tree have uids in the band. A directory service mapping Active Directory accounts through SSSD gives out slices of 200000 uids up to 2000200000 by default, which is inside the band, and container uid ranges in <RT·code>/etc/subuid</RT·code> can be set anywhere.</li>
+        <li>a storage database has given out nearly all its band, after about 120 million accounts. <RT·code>account make</RT·code> refuses below 1879048192. Should a database ever need more, a later standard chooses the next band and records it in the database, so that databases already made keep theirs.</li>
+      </ul>
+
+      <p>
+        At attach, the database uids of the storage are to be compared with the system uids in use, from the system's account database, which includes directory services, and from <RT·code>/etc/subuid</RT·code>. Each coincidence is logged with the system account that would appear to own the raw files. A coincidence is not refused: through the mounts each account sees its own files correctly, and the raw files are behind <RT·code>account-data</RT·code>, which only root can enter. It is reported because a tool that works by uid on the raw files, run as root, would treat them as that account's. This check is not yet built.
+      </p>
+
+      <p>
+        <em>Tools that copy files.</em> Backups and archives copy uids with the files. The old ustar format of tar holds uids up to 2097151, and the odc format of cpio up to 262143; database uids do not fit. GNU tar's default format, the POSIX pax format, cpio's newc format, rsync and btrfs send hold 32-bit uids, and archives of Account-Tree storage use one of them.
+      </p>
+
+      <h2>The system</h2>
+
+      <p>
+        A system is a party in its own right, with its own database. Its system database, at <RT·code>/var/lib/Account-Tree/system.sqlite3</RT·code>, holds its system uuid, the range of system uids Account-Tree gives out, the system map, every head of each storage database it has seen, and the limits. The system owns the uid numbering of <RT·code>/etc/passwd</RT·code>: it alone decides which storage accounts get system accounts on it and with which system uids, so that record is its own and not any storage's. A storage plugged in can claim nothing; what it names in its own database grants it no system account.
+      </p>
+
+      <p>
+        A system's own disk keeps files carrying system uids, in <RT·code>/tmp</RT·code>, <RT·code>/var/spool</RT·code>, crontabs and logs, and a reused uid would hand them to another account. The system map therefore keeps every row it has held, retired rows included, and a system account Account-Tree makes is never given a system uid that a row in use or retired holds. The one exception is unplug, described under Plug and unplug: it deletes the system account of a removable storage's account and frees its system uid, after deleting the files that account left in the places where accounts leave them, so that the system uid can be given again. A file it left anywhere else would belong to whoever is given the uid next.
+      </p>
+
+      <p>
+        The system database is under <RT·code>/var</RT·code>, which holds the state programs keep, and not under <RT·code>/etc</RT·code>, which holds configuration. A system whose root file system is snapshotted, as openSUSE's is, keeps <RT·code>/var</RT·code> outside the snapshots. A rollback of the root then rolls back <RT·code>/etc/passwd</RT·code> and leaves the system map as it was: a system account made after the snapshot is lost from <RT·code>/etc/passwd</RT·code>, but its system uid stays recorded, is not given out again, and the system account can be made again from the system map. Were the system database under <RT·code>/etc</RT·code>, the rollback would also forget the system uid, and it could be given to another account while files carrying it remained under <RT·code>/var</RT·code>.
+      </p>
+
+      <h2>Deleting storage</h2>
+
+      <p>
+        <RT·code>Account-Tree_admin storage delete &lt;dirp_storage&gt;</RT·code> undoes, on this system, what Account-Tree did for the accounts of the storage database, then deletes the Account-Tree directory. It makes every check first, and a failed check changes nothing:
+      </p>
+
+      <ul>
+        <li>the storage database names no other system that has seen it, since that system's map would name a database that no longer exists, unless the keyword <RT·code>forget-other-systems</RT·code> is given;</li>
+        <li>no system account that is the same account as one of its accounts has a login session;</li>
+        <li>nothing is mounted inside the Account-Tree directory;</li>
+        <li>the Account-Tree directory holds only the storage database, <RT·code>account-data</RT·code> and <RT·code>account-deallocated</RT·code>, and <RT·code>account-data</RT·code> holds only homes of the database's accounts;</li>
+        <li>homes that hold files, and any deallocated home, are deleted only when the keyword <RT·code>delete-account-data</RT·code> is given.</li>
+      </ul>
+
+      <p>
+        For each row of this system's map naming one of its accounts, it then unmounts the home, deletes the mount point attach made, recognized as an empty directory owned by root with mode 0000, deletes the system account and its group when Account-Tree made them, keeps an adopted system account, and retires the row. Last it deletes <RT·code>account-data</RT·code>, <RT·code>account-deallocated</RT·code>, the storage database and the Account-Tree directory. Run a second time, it finds nothing to delete and says so. <RT·code>system delete</RT·code> deletes the system database, and is refused while any row of the system map is in use.
+      </p>
+
+      <h1>Database</h1>
+
+      <p>
+        There are two kinds of database, with two schemas, <RT·code>schema_storage.sql</RT·code> and <RT·code>schema_system.sql</RT·code>. Both keep the same record of changes, described below, and are checked the same way. Each fact is kept by the party with authority over it: a storage database keeps its accounts and their database uids; the system database keeps which of those accounts are the same accounts as system accounts.
+      </p>
+
+      <h2>Storage database table</h2>
+
+      <ul>
+        <li><RT·code>identity</RT·code>: the database uuid, the uuid it was made with, from which its chain begins, and for a branch, the database it came from and the head they parted after; the series number, the head hash, and when it was made. One row. A storage database has no name for people. A name would travel with every copy of the database, and a name taken from the storage it was made on would come to mislead once the database was copied elsewhere. A database is shown by its database uuid, its series number, its head hash and the time of its last change, and log lines give the first eight digits of the database uuid.</li>
+        <li><RT·code>standard</RT·code>: the Account-Tree standards this database follows, one row each. Currently <RT·code>5.0</RT·code>.</li>
+        <li><RT·code>account</RT·code>: one row per storage account: database uid, name, the database uid and name of its parent, state (<RT·code>active</RT·code> or <RT·code>deallocated</RT·code>), and times. The parent's database uid is empty when the parent is root or is carried by another database. A deallocated account's row is kept, renamed to the name of its home in <RT·code>account-deallocated</RT·code>. The state <RT·code>deprecated</RT·code> is found only in rows an earlier version wrote: such an account's home is not mounted, and it can be deallocated.</li>
+        <li><RT·code>account_share</RT·code>: one row for each share: the database uid of the account whose own group it is, the database uid of the member, and when it was made. Both accounts are of this database.</li>
+        <li><RT·code>account_setting</RT·code>: what a storage account's system account has that its home does not carry: the password hash, as <RT·code>/etc/shadow</RT·code> keeps it, the password aging fields, the comment and the shell, with when they were saved; a field empty in <RT·code>/etc/shadow</RT·code> is NULL. Written at each unplug, from the system unplugged from, while the storage can still be read, and given to the system account made again at the next plug, on whichever system. A person's password is then the same on every system the storage is plugged into.</li>
+        <li><RT·code>sound_bus</RT·code>, <RT·code>sound_permit_bus_end</RT·code>, <RT·code>sound_permit_device</RT·code>, <RT·code>sound_connection_table</RT·code> and <RT·code>sound_connection</RT·code>: the buses of each tree, the permits each account holds, and each account's connection table; see <RT·code>design_audio.html</RT·code>.</li>
+        <li><RT·code>database_uid</RT·code>: every database uid this database has ever given out, with whether it is in use or retired.</li>
+        <li><RT·code>system_seen</RT·code>: the systems that have seen this database, with when that was first and last. For the owner of the storage, and for <RT·code>storage delete</RT·code>, which will not leave a system mapping a database that no longer exists. Never authority.</li>
+        <li><RT·code>acquaintance_database</RT·code> and <RT·code>same_account__database</RT·code>: other storage databases this one knows, and which of their accounts are the same accounts as accounts here, by database uid. Written into both databases. Not used in 5.0.</li>
+        <li><RT·code>transaction_log</RT·code>: the record of every change, described below.</li>
+      </ul>
+
+      <h2>System database table</h2>
+
+      <ul>
+        <li><RT·code>identity</RT·code>: the system uuid, the series number, the head hash, and when the database was made. One row. The system is shown by its host name, read when it is shown, so a name for people is not kept.</li>
+        <li><RT·code>standard</RT·code>: as for a storage database.</li>
+        <li><RT·code>system_uid__range</RT·code>: the first and last system uid Account-Tree gives a system account it makes. One row.</li>
+        <li><RT·code>system_map</RT·code>: one row for each time a system account has been made the same account as a storage account: the system uid and gid, the system account's name, the database uuid and database uid, whether Account-Tree made the system account or adopted one that existed, its state, and when. The state is <RT·code>in use</RT·code>; <RT·code>unplugged</RT·code>, while the removable storage carrying the account is out, when the system uid and gid are empty; or <RT·code>retired</RT·code>. At most one row in use names a given system uid, and at most one row in use or unplugged names a given storage account. A row is retired, never deleted. An adopted system account can be made the same account again once its row is retired; a system uid held by a row in use or retired is never given to a system account Account-Tree makes.</li>
+        <li><RT·code>storage_head__seen</RT·code>: every head of each storage database this system has seen, with the event (mapped, attached, detached), and at attach, the continuity found.</li>
+        <li><RT·code>account_limit</RT·code>: the number of accounts each system account is allowed below it, by the system account's name, since the system uid of an account Account-Tree made changes each time its storage is plugged in. A system account with no row has the default limit, 100.</li>
+        <li><RT·code>storage_device</RT·code>: each removable storage registered here: its storage name, its LUKS uuid, the database uuid of the storage database it carries, its mount point, and whether the record is registered or retired.</li>
+        <li><RT·code>system_account__saved</RT·code> and <RT·code>system_account__saved_group</RT·code>: what an unplugged system account had that its storage does not carry, its password, aging, comment and shell, and its supplementary groups, by database uuid and database uid. Deleted when the system account is made again, or when the row is retired.</li>
+        <li><RT·code>resource_grant</RT·code>: the grants this system has issued to login accounts, for now of sound, by the login account's name; see <RT·code>design_audio.html</RT·code>.</li>
+        <li><RT·code>transaction_log</RT·code>: the record of every change.</li>
+      </ul>
+
+      <h2>Series number and hash chain</h2>
+
+      <p>
+        A transaction is one change to one database: the SQL statements a command of <RT·code>Account-Tree_admin</RT·code>, or a request, runs against that database, recorded together. A command can make transactions in both kinds of database; <RT·code>is-same-account</RT·code> makes one in the storage database and one in the system database.
+      </p>
+
+      <p>
+        Each transaction increments the series number, and records its statements, a description, a random number, and a hash. The hash is taken over the previous transaction's hash, the series number, the description, the statements, and the random number. The first transaction follows a hash made from the database's kind and the uuid it was made with, so no two databases' chains can coincide, and a record cannot be moved from one database into another. A branch keeps its record, and the transaction that made it a branch is in that record. The <RT·code>identity</RT·code> row holds the series number and hash of the last transaction, the head of the chain.
+      </p>
+
+      <p>
+        The chain gives order, integrity and identity of history. It does not give authenticity. Anyone holding a database can extend its chain, or rewrite it and compute new hashes. What a rewrite cannot do is keep the hashes that others have already seen: a system that remembers a head finds that the rewritten record does not hold it. Each party that remembers a head is a witness. A storage database and the system database are readable only by root, mode 0600, and by the database account once it is built, so the record is the database's own history, as a git repository's history is, rather than a log for persons to read.
+      </p>
+
+      <p>
+        The series number orders a database's history; the hash identifies it. A copy that is used goes on to make its own transactions, with the same series numbers as the original's and different contents. Their hashes differ, because the random number differs even when the same change is made to both. So two databases with the same database uuid and series number but different heads are known to have parted.
+      </p>
+
+      <p>
+        Times recorded in a database are for people to read. They are not authoritative, because clocks differ between machines. The series number is authoritative.
+      </p>
+
+      <h2>Standard</h2>
+
+      <p>
+        A program that opens a database first reads its <RT·code>standard</RT·code> table, and refuses a database that follows no standard the program follows. During a change from one standard to the next, a database lists both.
+      </p>
+
+      <h2>Fallback tool</h2>
+
+      <p>
+        The databases can be built by hand from SQL scripts kept in the project. They are the means of starting over if a database is lost or damaged.
+      </p>
+
+      <ul>
+        <li>A schema script builds an empty database where there was none.</li>
+        <li>Initialization scripts put in the starting data: the identity row, the standard, existing accounts, the uid range, and limits.</li>
+        <li>Scripts with their data written into them can write the system map rows for existing system accounts, for a system whose system database is lost.</li>
+      </ul>
+
+      <p>
+        Only the schema scripts, <RT·code>schema_storage.sql</RT·code> and <RT·code>schema_system.sql</RT·code>, exist so far.
+      </p>
+
+      <h1>Same account</h1>
+
+      <p>
+        A storage account's home, <RT·code>account-data/&lt;name&gt;</RT·code> in its Account-Tree directory, carries only its database uid. What lets it be used on a system is a row of that system's map, saying that a system account there is the same account as the storage account. The administrator states it:
+      </p>
+
+      <RT·code>
+        Account-Tree_admin is-same-account system &lt;host name&gt; &lt;system account&gt; storage &lt;dirp_storage&gt; &lt;storage account&gt; [make-system-account]
+      </RT·code>
+
+      <p>
+        A keyword such as <RT·code>make-system-account</RT·code> is a word given after a command's other arguments, as the command itself is a word, not a flag. The two account specifiers are accepted in either order. In 5.0 the pair is a system account and a storage account; correspondences between two storage databases come later. The host name must be this system's, which confirms that the administrator is on the machine he means. When the system account exists, it is adopted: it must be an account of a person, with a system uid at or above <RT·code>UID_MIN</RT·code>, its home must be <RT·code>/home/&lt;system account&gt;</RT·code>, and it must not already be the same account as another storage account. When it does not exist, the keyword <RT·code>make-system-account</RT·code> makes it, with a system uid from the system's range that no account, no group and no row of the system map has had, provided <RT·code>/home/&lt;system account&gt;</RT·code> is absent or empty, since the new system account would take whatever is there as its home. Without the keyword the command refuses, so that a mistyped name does not make a system account.
+      </p>
+
+      <p>
+        The first time a storage account is made the same account as a system account on a system, the storage database records that system in <RT·code>system_seen</RT·code>. That and the system map row together are what 5.0 calls an introduction; in 6.0 it is also when keys are exchanged. <RT·code>account make</RT·code> with <RT·code>make-system-account</RT·code> makes a storage account and, in the same command, a system account of the same name, the same account as it.
+      </p>
+
+      <p>
+        <RT·code>is-not-same-account</RT·code> undoes it: it unmounts the home if it is mounted from that storage, deletes the mount point attach made, deletes the system account if Account-Tree made it and keeps an adopted one, and retires the row. <RT·code>same-account show</RT·code> lists which accounts are the same, with the storage accounts and the persons' system accounts that are not. <RT·code>same-account suggest</RT·code> prints <RT·code>is-same-account</RT·code> commands proposed by matching names, for the administrator to read and run; it changes nothing. Matching names is a guess, and is used nowhere else.
+      </p>
+
+      <p>
+        Someone else's storage, plugged into this system, gets nothing until the administrator makes its accounts the same accounts as system accounts here. There is no guest attach in 5.0: every storage is introduced by the administrator. A storage account named <RT·code>Thomas</RT·code> on that storage is no one here until the system map says so.
+      </p>
+
+      <p>
+        Two storage databases can record that an account of one is the same account as an account of the other, and can record it while a system's map says otherwise. Such a claim confers nothing until a system acts on it, as in entering a child account kept on other storage from its parent. A system acts only on its own record: it does not infer that two accounts are the same from what storage databases say, and where the claims of storage databases and its own map disagree, it reports the disagreement. A child account made through a request on this system was made by this system, which records the parent relation itself.
+      </p>
+
+      <p>
+        In 5.0 storage databases and systems recognize each other by database uuid and system uuid alone. A copy of a storage database is taken for the original, and gains the system accounts mapped to the original's accounts. That is enough among one person's machines and storage. It is not enough among strangers, because either kind of uuid can be copied; keys are given under standard 6.0.
+      </p>
+
+      <h1>Request</h1>
+
+      <h2>No server</h2>
+
+      <p>
+        A person's program asks for what it wants by composing a journal and invoking a gate with it: Account-Tree's program is its own Man-In-Grey orchestrator, and no server stands between the person and the gate. The gate's real uid is the account that asked, reported by the kernel, so the guard knows who asks as a fact rather than as a claim in the journal. The place where authority is decided and the place where privilege changes are then one place, the gate, which is what Man-In-Grey was built to be.
+      </p>
+
+      <p>
+        An earlier form of this design had a server, running under an account of its own and receiving requests on a socket. The server learned the requesting account from <RT·code>SO_PEERCRED</RT·code>, but every journal it composed reached a root gate with the server as the gate invoking account, so the root guard would have had to trust the server's word for who asked. The server also wrote the system database, while the root guards checked their constraints against that database, so a compromised server could have written a record and then asked root to act on it. Taking the server away removes both.
+      </p>
+
+      <p>
+        A gate is a function call. The program that invokes it waits, and is given back the gate's exit status and, on descriptor 3, the interpreter's result. A request's answer is therefore tied to the request by the kernel: it arrives on the descriptor of the gate the program started.
+      </p>
+
+      <p>
+        Descriptor 3 is one end of a Unix socket pair, which the program makes before it starts the gate. The interpreter sends the result's bytes on it, and with them, as <RT·code>SCM_RIGHTS</RT·code> ancillary data, any descriptors the result holds; the gate receives both and forwards them to the program the same way. In the result's CBOR a descriptor is a value of Man-In-Grey's <RT·code>descriptor</RT·code> type, carried under its own tag, which names its place among the descriptors sent. This is how <RT·code>enter</RT·code> hands back a terminal: the interpreter does not stay to relay it, and the program that asked holds the terminal's master side itself. A result is still a value returned by a function call; no channel is left open between the program and the gate.
+      </p>
+
+      <h2>The gate</h2>
+
+      <ul>
+        <li><em>The request gate</em>, <RT·code>Account_Tree__Gate·Request</RT·code>, owned by root, setuid and setgid, mode 6755. Any account invokes it. Its guard and interpreter run with root's effective uid and gid. Without the setgid bit the interpreter keeps the invoking account's gid, and every directory and file it makes, mount points among them, is given that account's group.</li>
+        <li><em>The record gate</em>, <RT·code>Account_Tree__Gate·Record</RT·code>, to be setuid to the database account, owned by it with the group root and mode 4750, so that only root can start it. A root interpreter is to invoke it to have the databases read or written; its guard and interpreter would run with the database account's effective uid. Not yet built.</li>
+        <li><em>The administrator's gate</em>, <RT·code>Account_Tree__Gate·Admin</RT·code>, to be not setuid, mode 0700, owned by root. <RT·code>Account-Tree_admin</RT·code> is to invoke it under root; its guard's constraints would allow only root. Not yet built.</li>
+      </ul>
+
+      <p>
+        In the code as it stands the request gate is the only gate. Its guard opens the databases read only, and its interpreter opens them for writing, both under root, through the same modules <RT·code>Account-Tree_admin</RT·code> uses; <RT·code>Account-Tree_admin</RT·code> calls its work functions directly under root. The record gate and the administrator's gate are the design these move to.
+      </p>
+
+      <p>
+        The administrator's gate needs no setuid bit, since root invokes it already holding root's rights, and without the bit the administrator's instructions have no setuid program to reach them by. It is a gate all the same, so that the administrator's journals pass a guard as a person's do, and the code that changes the system lives in one place, the interpreters. Making accounts the same, attaching, detaching and setting limits are all to go through it, at boot as at any other time.
+      </p>
+
+      <p>
+        <RT·code>Account-Tree_install</RT·code> installs the gate, its guard and interpreter and the modules they import under <RT·code>/usr/local/lib/Account-Tree</RT·code>, from a manifest, with the Man-In-Grey modules the guard and interpreter need copied into <RT·code>Man_In_Grey/</RT·code> beside them. It refuses to install onto a file system mounted <RT·code>nosuid</RT·code>, where the gate's bits would be ignored, and deletes any installed file the manifest does not name, so nothing left from an earlier version is imported. Before importing anything, the guard and the interpreter check the ownership and mode of every file in their own directory and in the Man-In-Grey directory, so that no module an account could write is run with root's rights.
+      </p>
+
+      <h2>The database account</h2>
+
+      <p>
+        Not yet built. The databases are to be opened by the database account and by no root process. A storage database is input from a drive: a copy, a branch, or a drive found again after it was out of its owner's hands, whose file anyone could have rewritten. Opening it means parsing its pages and its schema and walking its whole hash chain, and SQLite's own guidance treats a database file from an untrusted source as an attack surface. Under the database account, a fault that a crafted database reaches gives that account, not root. This is privilege separation in the manner of OpenSSH: the complex parsing of untrusted input runs unprivileged, and the privileged program does a few simple things with what it is told.
+      </p>
+
+      <p>
+        The database account is to own <RT·code>/var/lib/Account-Tree</RT·code>, where the system database is, and on each storage the Account-Tree directory's <RT·code>database/</RT·code> directory. Its interpreter is to open the databases with SQLite's defensive settings, <RT·code>trusted_schema</RT·code> off among them.
+      </p>
+
+      <h2>Who is asking</h2>
+
+      <p>
+        The request gate records the gate invoking account, its real uid, for its guard and interpreter, as every Man-In-Grey gate does; the account cannot misstate it. Every account a request names is the gate invoking account or an account below it, whose name begins with the gate invoking account's name and the middle dot. At the record gate the gate invoking account is root, and the journal names the requesting account as an argument. The record guard trusts that argument because the account that gave it is root, which could do anything anyway; its constraints allow only root to give it journals.
+      </p>
+
+      <h2>The request language</h2>
+
+      <p>
+        The request language is made of requests, not of the primitive steps that carry them out. A journal that asked for a system uid to be made, or a path to be mounted, would leave the guard to work out what request the steps add up to, and to check every uid and path the composer chose against records it would have to consult again. A request names the work, and the uids, paths and mount options are the interpreter's to choose; none of them can be expressed in the language.
+      </p>
+
+      <p>
+        Each request acts on the requesting account or on an account in the tree below it, with the authority of the requesting account. Each has a result, which the person's program shows. The definition is <RT·code>Request·Language.py</RT·code>.
+      </p>
+
+      <ul>
+        <li><RT·code>enter</RT·code>(account_name, display, terminal_type, &gt;session): start a login session of an account below the requesting account, on a new terminal. display names the requesting account's display: <RT·code>DISPLAY</RT·code>, the Wayland socket's absolute path and the X authority file's absolute path, each empty where there is none. terminal_type is the <RT·code>TERM</RT·code> the session is given. Result: session, holding the terminal's master side, a descriptor. Described under Login and entering.</li>
+        <li><RT·code>window_open</RT·code>(account_name, display): start the resource window of an account below the requesting account, running under it, as a session of it with no terminal, on the requesting account's display, which is given as <RT·code>enter</RT·code> gives it. The session runs the account's login shell, so the window finds the programs and the Python a shell of the account would, and the shell runs <RT·code>Account-Tree window .</RT·code>. What the window writes goes to the journal under the unit's name, which the result reports.</li>
+        <li><RT·code>file_list</RT·code>(account_name, file_path, &gt;file_listing), <RT·code>file_copy</RT·code>(account_name, list__file_path, account_name, file_path, file_option) and <RT·code>file_open</RT·code>(account_name, file_path, display): see Transfer.</li>
+        <li><RT·code>make_child_account</RT·code>(account_name, &gt;made): make account_name, whose parent, the name before its last middle dot, is the requesting account or an account below it, active, and not the system account of a branch, on the parent's storage. Steps: a database uid, never given before, and the account row in the storage database; a system uid, never given before, and the row in the system map; the system account; the home in <RT·code>account-data</RT·code>, owned by the database uid, mode 0700, with its workspace; the mount of it at <RT·code>/home/&lt;name&gt;</RT·code>. Result: made, the account's name, database uid and system uid.</li>
+        <li><RT·code>deallocate</RT·code>(account_name): remove an account below the requesting account, with no account below it that is not deallocated. Its processes are ended and its home unmounted; its system account is deleted, with the files it left in <RT·code>/tmp</RT·code>, <RT·code>/var/tmp</RT·code> and <RT·code>/dev/shm</RT·code>; its uids are retired; its rows in <RT·code>account_setting</RT·code> and <RT·code>account_share</RT·code> are deleted; and its home is moved to <RT·code>account-deallocated</RT·code>. An account whose parent is not in its storage database, which includes every login account, is not deallocated through the gate.</li>
+        <li><RT·code>share_with</RT·code>(account_name, list__account_name) and <RT·code>share_remove</RT·code>(account_name, list__account_name): make or end the shares of account_name with each account of the list. Every account named is the requesting account or below it, all of one storage database, and no member is account_name itself. Described under Share.</li>
+        <li><RT·code>sound_show</RT·code>, <RT·code>sound_permit_issue</RT·code>, <RT·code>sound_permit_revoke</RT·code>, <RT·code>sound_connection_set</RT·code>, <RT·code>sound_connection_reset</RT·code>, <RT·code>sound_bus_set</RT·code>, <RT·code>sound_bus_remove</RT·code> and <RT·code>sound_route_show</RT·code>: the sound of a tree, its buses, permits and connection tables, and what a router is to do. Described in <RT·code>design_audio.html</RT·code>; implemented in <RT·code>Sound.py</RT·code>, whose checks the guard calls.</li>
+      </ul>
+
+      <p>
+        The earlier form of this design had <RT·code>deprecate</RT·code>, which locked an account and kept it, counted against the limits, until it was deallocated or restored. It is dropped from this version as more than it is worth: an account goes from active to deallocated, and the deallocated home is kept on the storage for the administrator. <RT·code>view</RT·code> and <RT·code>set_views</RT·code> went with views. Still to come are <RT·code>rename</RT·code>, which renames an account and every account below it together, while none has a session; and the transfer requests.
+      </p>
+
+      <p>
+        <RT·code>reconcile</RT·code>, which is to compare the databases with <RT·code>/etc/passwd</RT·code> and the mount table, complete what an interrupted request left undone, make again any system account lost from <RT·code>/etc/passwd</RT·code>, and report what differs, is to be an instruction of the administrator's language, run at boot and on demand. It is not yet written.
+      </p>
+
+      <h2>Storage the gate reaches</h2>
+
+      <p>
+        A request acts on an account whose storage database the interpreter can find, and <RT·code>Request·Record.storage_database__of</RT·code> looks in two places: the mount point of each registered removable storage carrying that database, and <RT·code>/</RT·code>, the disk the system runs from. A storage attached by hand at another root, an archive for instance, is attached and mounted, but no request reaches its accounts; the administrator acts on them with <RT·code>Account-Tree_admin</RT·code>.
+      </p>
+
+      <h2>A request's course</h2>
+
+      <p>
+        For <RT·code>make_child_account</RT·code>, in the code as it stands:
+      </p>
+
+      <ol>
+        <li>The person's program expands the account name against its current account, composes a journal of the one request, makes a socket pair, and invokes the request gate with one end of it as descriptor 3. <RT·code>Request·Composer.py</RT·code> does this, for the commands and the window alike.</li>
+        <li>The request guard approves it, in four sets of checks: the journal is well formed against the language's definition; its literals have their forms, and an account to be made has a parent; the constraints at the top of <RT·code>Request·Guard.py</RT·code> hold; and the records allow it. For the last, <RT·code>Request·Record.py</RT·code> opens the system database and the storage databases read only and finds that the gate invoking account is an account a person uses, kept by Account-Tree, that the parent is that account or below it and active, that the name is free, and that the limit of the parent and of every account above it allows one more. For <RT·code>enter</RT·code> a fifth set checks the display on the file system.</li>
+        <li>The request interpreter makes the account, under the lock that also keeps plug and unplug apart: the database uid and the system uid, each given out within its database's write transaction, the system account, the home, the mount point and the mount.</li>
+        <li>The interpreter writes the result, and the gate forwards it to the program, which reads it with <RT·code>Man_In_Grey.admit</RT·code>, and shows it.</li>
+      </ol>
+
+      <p>
+        A refusal, for a limit for instance, comes before anything on the system has changed, since the guard reads the records first. Under its lock the interpreter checks again that the parent is active, that the name is free, and the limits, with the same function the guard uses, <RT·code>Request·Record.limit__problem</RT·code>, so two requests at one moment cannot both take a tree's last place.
+      </p>
+
+      <p>
+        Once the record gate is built, step 3 divides: the request interpreter composes a journal for the record gate, naming the requesting account and the account to be made; the record interpreter checks the tree and the limits against the records, gives out the two uids, records the account and its intended state, and answers with the name, the two uids, and the series number and head hash of each transaction; and the request interpreter checks the answer, Answer check below, then makes the system account, the home, the mount point and the mount. The series numbers and head hashes in the answer are logged with the changes the request interpreter makes, so that every change to the system is tied to the database transaction that recorded it.
+      </p>
+
+      <h2>Interpreter output</h2>
+
+      <p>
+        Man-In-Grey's gate reads the interpreter's verdict from its standard output. The work functions the interpreter calls write their logs there too, as they do for <RT·code>Account-Tree_admin</RT·code>, so while it interprets, the request interpreter points its standard output at its standard error. The logs reach the person on the terminal, and the verdict line stays alone on standard output.
+      </p>
+
+      <h2>Giving out a uid</h2>
+
+      <p>
+        Each database gives out its own uids, and its write lock is what keeps two requests from being given the same one. The choice of the next uid is made inside the write transaction, opened with <RT·code>BEGIN IMMEDIATE</RT·code>, which takes the lock before anything is read; a uid chosen before the transaction opens could be chosen by two requests at once. The code as it stands chooses first and opens the transaction after, in <RT·code>Storage.account__make</RT·code> and in <RT·code>is-same-account</RT·code>. A request that makes a child account runs both under <RT·code>StoragePlug.Lock</RT·code>, a lock file, <RT·code>/run/Account-Tree/lock</RT·code>, that plug, unplug and every request that changes accounts, shares or sound take, so two requests do not choose at once. The administrator's <RT·code>account make</RT·code> and <RT·code>is-same-account</RT·code> take it too.
+      </p>
+
+      <p>
+        One check stays outside the lock: that no account made by hand already has the system uid. An account made with <RT·code>useradd</RT·code> between the record interpreter's choice and the request interpreter's <RT·code>useradd -u</RT·code> would hold it. <RT·code>useradd</RT·code> then fails rather than making a duplicate, the request fails, and since the system database recorded the uid first, <RT·code>reconcile</RT·code> finds the request half done.
+      </p>
+
+      <h2>Answer check</h2>
+
+      <p>
+        Once the record gate is built, the request interpreter is to trust the database account less than it trusts itself, so it checks each answer the way a guard checks a journal, against what it asked and against facts the database account cannot forge:
+      </p>
+
+      <ul>
+        <li>the account's name is the requesting account's name, the middle dot, and the short name asked for;</li>
+        <li>the system uid lies in the system's range and is held by no account in the system's account database, and the database uid lies in the band;</li>
+        <li>before a home is mounted, its owner on disk, read with <RT·code>stat</RT·code>, is the database uid the answer gives; the database account cannot enter <RT·code>account-data</RT·code>, so it cannot have arranged the owner.</li>
+      </ul>
+
+      <p>
+        The third check is the one that matters most. An answer that gave one account another's database uid would otherwise mount the second account's files as the first's.
+      </p>
+
+      <h2>Instruction language and constraint</h2>
+
+      <ul>
+        <li><em>Request</em>, at the request gate: the requests above. Guard: the journal is well formed; its literals have their forms; the constraints hold; the records allow the request, as listed under A request's course; and for <RT·code>enter</RT·code>, the display is one the asking account can use, Display passed down the tree below. The checks are listed at the top of <RT·code>Request·GuardCheck.py</RT·code>.</li>
+        <li><em>Record</em>, at the record gate, once built: the record work each request and each of the administrator's commands needs, such as allocating a child account, mapping a system account to a storage account, recording an attach or a detach, and reporting the tree. Guard: the journal is well formed; the gate invoking account is root.</li>
+        <li><em>Administrator</em>, at the administrator's gate, once built: <RT·code>system make</RT·code>, <RT·code>storage make</RT·code>, <RT·code>account make</RT·code>, <RT·code>is-same-account</RT·code>, <RT·code>attach</RT·code>, <RT·code>detach</RT·code>, <RT·code>limit set</RT·code>, <RT·code>reconcile</RT·code> and the others of <RT·code>Account-Tree_admin</RT·code>. Guard: the journal is well formed; the gate invoking account is root.</li>
+      </ul>
+
+      <p>
+        The constraints that limit what root's interpreters do with what they are told stay with them: a new system uid lies in Account-Tree's range and appears in no row of the system map; a system account is deleted only when the system map records that Account-Tree made it; a home is mounted only from <RT·code>&lt;storage root&gt;/home/Account-Tree/account-data/&lt;storage account&gt;</RT·code> onto <RT·code>/home/&lt;system account&gt;</RT·code>, with the uid translation of the row of the system map that pairs them; every mount is <RT·code>nosuid</RT·code> and <RT·code>nodev</RT·code>; a mount point is an empty directory owned by root with mode 0000, made and deleted only at <RT·code>/home/&lt;system account&gt;</RT·code>; a home is deleted only during the deletion of its storage, and a deallocated account's home is moved, not deleted.
+      </p>
+
+      <p>
+        A single request touches <RT·code>/etc/passwd</RT·code>, a home and a mount, so the request gate needs every part of root's rights those take, and the separate account, home, mount and session languages of the earlier form of this design are folded into it. The loss is small: the right to mount, <RT·code>CAP_SYS_ADMIN</RT·code>, is nearly root by itself. The account, home, mount and session code stays in separate modules, which the request interpreter imports.
+      </p>
+
+      <h2>Partial failure</h2>
+
+      <p>
+        A request makes several changes. The journal for a request is approved whole before any instruction executes, so a request that breaks a constraint changes nothing on the system, and the record interpreter's refusals come before the request interpreter changes anything. A step can still fail while executing, after earlier steps succeeded. The databases record the intended state of each account, so such a failure leaves the intended state recorded and the system short of it; <RT·code>reconcile</RT·code>, once written, is to finish the work or report why it cannot. A request is complete only when the system matches the databases.
+      </p>
+
+      <h2>At boot</h2>
+
+      <p>
+        <RT·code>attach</RT·code> and <RT·code>reconcile</RT·code> are to be run at boot, before logins are allowed, by a systemd unit that runs <RT·code>Account-Tree_admin</RT·code> under root. The unit is not yet written: the units <RT·code>system configure</RT·code> writes are those of plug and unplug, which plug a registered removable storage whose drive and key are present at boot, and the storage on the system's own disk is attached with <RT·code>Account-Tree_admin attach /</RT·code>. Two kinds of systemd option are to be left out of the boot unit, because each would quietly stop the work:
+      </p>
+
+      <ul>
+        <li>options that give the unit a mount namespace of its own, such as <RT·code>PrivateMounts</RT·code> or <RT·code>ProtectHome</RT·code>, since a mount made there exists only for the unit, and no account ever sees it;</li>
+        <li><RT·code>NoNewPrivileges</RT·code>, since with it set the kernel ignores the setuid bit of the record gate, and the record interpreter would run under root, opening the databases with root's rights.</li>
+      </ul>
+
+      <h1>Limit</h1>
+
+      <p>
+        Making a child account takes a database uid from a storage database, and a system uid and a system account from the system, and the system's are finite. Without a limit, one account could take all of them. Each system account has a limit on the number of accounts in its tree below it, counting accounts at every depth. Limits are kept in the system database's <RT·code>account_limit</RT·code>, and the administrator sets them with <RT·code>Account-Tree_admin limit set</RT·code>. A system account with no limit set has the default limit, 100, <RT·code>System.LIMIT__DEFAULT</RT·code>; a limit of 0 allows it no child account.
+      </p>
+
+      <p>
+        An account made below a child account counts against the limit of every account above it, so a login account's limit bounds its whole tree, and a limit set on a child account bounds that part of it.
+      </p>
+
+      <h1>Mount</h1>
+
+      <h2>Idmapped mount</h2>
+
+      <p>
+        Every Account-Tree mount is an idmapped mount: a bind mount that carries a translation of uids, applied by the kernel to every permission check and to every file made through it. Idmapped mounts need Linux 5.12 or later, and a file system that supports them, such as ext4, btrfs or xfs. An idmapped mount is kernel state, with no process behind it, so it survives the end of the program that made it and of any session. A mount through FUSE, such as bindfs, does neither.
+      </p>
+
+      <p>
+        The request interpreter, and the administrator's, make the mount with the kernel's own calls, not by running <RT·code>mount</RT·code>. <RT·code>open_tree</RT·code> clones the source as a mount not yet attached anywhere; <RT·code>mount_setattr</RT·code> gives it <RT·code>nosuid</RT·code>, <RT·code>nodev</RT·code> and the idmap; <RT·code>move_mount</RT·code> places it. The kernel is given the idmap as a user namespace: a child process is made in a new user namespace, its uid and gid maps are written, and the namespace is handed to <RT·code>mount_setattr</RT·code>. A map line reads <RT·code>&lt;id inside&gt; &lt;id outside&gt; &lt;count&gt;</RT·code>; for an idmapped mount the kernel takes the uid on disk, the database uid, as the id inside, and the id outside, the system uid, as the uid seen through the mount.
+      </p>
+
+      <h2>Attaching storage</h2>
+
+      <p>
+        <RT·code>Account-Tree_admin attach &lt;dirp_storage&gt;</RT·code> verifies the storage database's standards and hash chain, compares its record with the heads seen here, as described under Copy and branch, then reads this system's map for the rows naming that database uuid, and nothing else. For each, it checks that the storage account is active and that the system account exists with its system uid and with its home at <RT·code>/home/&lt;system account&gt;</RT·code>, and mounts the storage account's home there, translating the database uid to the system uid; where the database uid, system uid and gid are one number, as for an account brought in keeping its uid, the mount is a plain bind mount. Storage accounts with no row are logged as skipped. The mounts are <RT·code>nosuid</RT·code> and <RT·code>nodev</RT·code>, since a storage can carry set-user-id programs and device files. Files on the storage owned by database uids the mount does not translate appear owned by <RT·code>nobody</RT·code>.
+      </p>
+
+      <p>
+        Before it mounts anything, attach makes again the system accounts unplug deleted, for the rows of the system map marked unplugged, each with the next free system uid, and puts the rows back in use. A system account made again is given the password, shell and aging of its <RT·code>account_setting</RT·code> row, or, where there is no row, what this system saved in <RT·code>system_account__saved</RT·code>; its supplementary groups outside the storage come from what this system saved, since an administrator gives those on each system. Attach then makes the shares of <RT·code>account_share</RT·code>, through <RT·code>Share.share__apply</RT·code>: each member is added to the own group of the account sharing with it. A membership this system saved at unplug, in the own group of an account of the same storage, is not made again from the saved copy, since the storage database is the authority for it; one with no row in <RT·code>account_share</RT·code> is reported. <RT·code>Account-Tree_admin share record</RT·code> writes a system's memberships into the table, once, for a storage whose shares were made before the table existed.
+      </p>
+
+      <h2>Plug and unplug</h2>
+
+      <p>
+        A removable storage is a LUKS2 partition opened by a FIDO2 key. <RT·code>Account-Tree_admin storage register</RT·code> records it in <RT·code>storage_device</RT·code> while it is unlocked and mounted: its LUKS uuid, the storage database it carries, its storage name and its mount point. <RT·code>system configure</RT·code> writes the systemd units and the udev rule, <RT·code>/etc/udev/rules.d/90-Account-Tree.rules</RT·code>, that do the rest:
+      </p>
+
+      <ul>
+        <li>a registered partition arriving starts <RT·code>Account-Tree_plug@&lt;kernel name&gt;.service</RT·code>, bound to the partition's device unit, which runs <RT·code>storage plug</RT·code>, and runs <RT·code>storage unplug</RT·code> when the drive goes;</li>
+        <li>a FIDO2 key arriving starts <RT·code>Account-Tree_key-arrive.service</RT·code>, which runs <RT·code>storage plug all</RT·code>, for a drive that arrived before its key;</li>
+        <li>a key that unlocked a storage has <RT·code>Account-Tree_key@hidrawN.service</RT·code> started for it, bound to the key's device unit, whose stop, when the key is pulled out, runs <RT·code>storage unplug key</RT·code>.</li>
+      </ul>
+
+      <p>
+        Plug offers the LUKS2 header to each key present, one at a time; a key that did not make the credential is passed over without a touch, and the key that did waits for its button. Plug then mounts the storage at its mount point, <RT·code>nosuid,nodev</RT·code>, records what it did in <RT·code>/run/Account-Tree/plugged/&lt;storage name&gt;.json</RT·code>, attaches it, and offers its login accounts on the login screen through AccountsService. A child account is always hidden from the login screen, since it is entered from its parent. <RT·code>storage plug</RT·code> given <RT·code>passphrase</RT·code> asks for the passphrase on the terminal instead, and watches no key.
+      </p>
+
+      <p>
+        Unplug ends every process of the storage's accounts, whoever is at the console, and writes each account's setting into <RT·code>account_setting</RT·code> while the storage can still be read. It unmounts the homes, records the detach, and for each system account Account-Tree made: keeps what the account has that the storage does not carry in <RT·code>system_account__saved</RT·code>, deletes the system account, its own group and its mount point, deletes the files it owns in <RT·code>/tmp</RT·code>, <RT·code>/var/tmp</RT·code> and <RT·code>/dev/shm</RT·code> and those named for it in <RT·code>/var/spool/mail</RT·code>, <RT·code>/var/spool/cron</RT·code>, <RT·code>/var/lib/systemd/linger</RT·code> and AccountsService's directories, and marks its row of the system map unplugged, which frees its system uid. It hides adopted accounts, which stay, from the login screen, unmounts and locks the storage, and powers the drive off with <RT·code>udisksctl</RT·code>, so that the drive's light going out says it is safe to pull. The next plug, on this system or another, makes the system accounts again with the next free system uids. Unplug refuses to run from a shell whose working directory is on the storage, since it would end that shell.
+      </p>
+
+      <h2>Mount point</h2>
+
+      <p>
+        A mount point must exist before a mount. Attach makes <RT·code>/home/&lt;system account&gt;</RT·code> where it is absent: an empty directory owned by root with mode 0000, and marked immutable, through the <RT·code>FS_IOC_SETFLAGS</RT·code> ioctl. No account can enter it while nothing is mounted on it, and nothing can be written into it to be hidden later by the mount. Detach keeps it. It is deleted, recognized by that form, when the system account goes: at unplug, at <RT·code>is-not-same-account</RT·code>, at deallocation and at <RT·code>storage delete</RT·code>. Attach refuses to mount over a directory there that holds anything.
+      </p>
+
+      <h1>Login and entering</h1>
+
+      <p>
+        A login account whose storage is not attached has no home. A login into the empty mount point finds no initialization files, and does not read them later when the storage arrives. Login is therefore refused for a managed login account whose home is not mounted.
+      </p>
+
+      <p>
+        The check is in PAM, which every way of logging in passes through: the display manager, the console, ssh, <RT·code>su</RT·code> and <RT·code>machinectl shell</RT·code>.
+      </p>
+
+      <RT·code>
+        account sufficient pam_succeed_if.so uid = 0 quiet
+        account required   pam_exec.so quiet /usr/local/lib/Account-Tree/home_present
+      </RT·code>
+
+      <p>
+        <RT·code>home_present</RT·code> allows the login when the account is not managed by Account-Tree, or when <RT·code>/home/&lt;name&gt;</RT·code> is a mount point, and refuses it otherwise. The first line keeps root able to log in whatever the check does.
+      </p>
+
+      <p>
+        <RT·code>home_present</RT·code> is not yet written. In the code as it stands, unplug deletes the system accounts Account-Tree made, so no login finds their empty mount points; an adopted account is hidden from the login screen while its storage is out, and a child account always is. The check remains needed for an adopted account at the console and through ssh, and for a child account, which has no password but is reachable by <RT·code>su</RT·code> from root.
+      </p>
+
+      <p>
+        An account below a login account is entered from an account above it, with <RT·code>Account-Tree enter &lt;account&gt;</RT·code>, which gives an <RT·code>enter</RT·code> request to the request gate. The guard allows it when the account is below the gate invoking account, active, and has its home mounted, and when the display the request names is one the asking account can use. The interpreter then:
+      </p>
+
+      <ol>
+        <li>gives the account the display: an ACL entry on the Wayland socket and search on its directory, with <RT·code>setfacl</RT·code>; and for X, <RT·code>xhost +SI:localuser:&lt;account&gt;</RT·code>, run under the asking account, whose X server it is;</li>
+        <li>opens a terminal pair with <RT·code>openpty</RT·code>, and gives the terminal's slave side to the account, mode 0620;</li>
+        <li>has systemd start the session as a transient service, so the session belongs to systemd and not to the interpreter;</li>
+        <li>returns the master side, as the descriptor of the session result.</li>
+      </ol>
+
+      <RT·code>
+        systemd-run --quiet --collect --unit=Account-Tree_enter-&lt;uid&gt;-&lt;hex&gt; --service-type=exec
+          --uid=&lt;uid&gt; --gid=&lt;gid&gt; --property=PAMName=login --property=TTYPath=&lt;slave&gt;
+          --property=StandardInput=tty --property=StandardOutput=tty --property=StandardError=tty
+          --property=TTYReset=yes --property=TTYVHangup=yes --property=WorkingDirectory=&lt;workspace, or ~&gt;
+          ... &lt;the account's login shell&gt;
+      </RT·code>
+
+      <p>
+        The shell starts in the workspace of the account's home, <RT·code>/home/&lt;name&gt;/workspace</RT·code>, when the home has one, a directory and not a link; otherwise in the home. A home fills with what programs keep there, dot files, caches and the settings of desktop programs, so the person works in a directory of their own inside it. <RT·code>HOME</RT·code> stays the home, where those programs look. systemd changes to the working directory after it has changed to the account's uid, so the account reaches it with its own permissions.
+      </p>
+
+      <p>
+        <RT·code>PAMName=login</RT·code> opens a PAM session for the service, through which <RT·code>pam_systemd</RT·code> registers a login session of the account and starts its runtime directory and its systemd <RT·code>--user</RT·code> instance, so the account runs its own services, its sound service among them. Registering the session moves the shell out of the service's cgroup into a session scope in the account's own slice, <RT·code>user-&lt;uid&gt;.slice/session-&lt;n&gt;.scope</RT·code>, beside its user service manager, so whatever is done to an account's processes through its slice reaches the shell that was entered and everything started from it. <RT·code>window_open</RT·code> starts its session the same way. The gate waits for its interpreter's verdict, so the interpreter cannot be the session itself; with the service started, it returns. The asking program, through <RT·code>Terminal.relay</RT·code>, puts its own terminal in raw mode and relays it to the master side until the session's shell ends, passing on changes of window size. The session runs in the terminal the person typed the command in, and every program started from its shell runs under the entered account.
+      </p>
+
+      <h2>Display passed down the tree</h2>
+
+      <p>
+        An account that was entered can enter an account below it, with the display it was given. The guard accepts a Wayland socket or an X authority file that is reached through no symbolic link, is of the right kind, the socket in its owner's runtime directory, is owned by the asking account or by an account above it in the tree, and is usable by the asking account. Usable is checked by a process forked with the asking account's uids calling <RT·code>access</RT·code>, since root's own check would always pass. An account above the asking account made the display usable to it by entering it, so a child account is given no more of a display than its parent has.
+      </p>
+
+      <p>
+        Whether such an account is ever to be entered through the login programs as well is open.
+      </p>
+
+      <h1>Share</h1>
+
+      <p>
+        An account shares its files with another by giving them to its own group, and making the other account a member of that group. Every group Account-Tree shares is the own group of an account. A group with an identity apart from any account is not needed: an account made to hold what is shared, as <RT·code>Thomas·incommon</RT·code> is, serves the purpose, and its files, its limits and its place in the tree come with it.
+      </p>
+
+      <RT·code>
+        Account-Tree share &lt;account&gt; with &lt;account&gt; ...
+        Account-Tree share &lt;account&gt; remove &lt;account&gt; ...
+        Account-Tree share &lt;account&gt; list
+      </RT·code>
+
+      <p>
+        <RT·code>with</RT·code> and <RT·code>remove</RT·code> are the requests <RT·code>share_with</RT·code> and <RT·code>share_remove</RT·code>. The interpreter writes the share into <RT·code>account_share</RT·code> and changes the group on this system, so the share holds on every system the storage is plugged into, made again at each attach. <RT·code>list</RT·code> reads <RT·code>/etc/group</RT·code>, and prints the shares made on this system. A share between accounts of two storage databases is not recorded, since neither database could make it alone.
+      </p>
+
+      <h1>Transfer</h1>
+
+      <p>
+        An account administers the accounts below it, so it copies and moves files between itself and them, and between them: a transfer, the request <RT·code>file_copy</RT·code>, in <RT·code>Transfer.py</RT·code>. Each side works under its own account. The files are read under the source account and made under the target account, which owns them as it makes them, so ownership changes from source to target with no <RT·code>chown</RT·code>; root holds the two processes together and writes no file. A transfer can therefore do nothing that processes under the two accounts could not do themselves. <RT·code>file_list</RT·code> reads a directory of an account under that account, and <RT·code>file_open</RT·code> opens a file with <RT·code>xdg-open</RT·code> in a session of the file's account, on the asking account's display, as <RT·code>window_open</RT·code> starts a window: an implied <RT·code>enter</RT·code>, with its checks, so a child's file is opened by a program under the child and cannot plant anything in the parent's. Both accounts of a request are the asking account or below it.
+      </p>
+
+      <p>
+        The steps, each under an account in a process forked from the interpreter, which gives up root's ids for the account's and runs the step's code without starting a program. The kernel marks a process not dumpable when it changes its uid, and as it starts nothing new it stays so, so no process of the account can attach to it and change what it reads or writes:
+      </p>
+
+      <ol>
+        <li><em>Hold and freeze.</em> Both accounts are held, <RT·code>/run/Account-Tree/transfer/&lt;account&gt;</RT·code>, so the guard refuses to enter them, open their window or a file of theirs, or start another transfer of them, until the transfer ends. Unless the option <RT·code>live</RT·code> is given, every process of the two accounts is frozen, <RT·code>Transfer·Quiet.py</RT·code>: systemd keeps an account's sessions and services in its slice, <RT·code>user-&lt;uid&gt;.slice</RT·code>, and writing 1 to the slice's <RT·code>cgroup.freeze</RT·code> stops every process in it, and any that starts in it later, until 0 is written. The gate moved into the root cgroup before the interpreter started, and the transfer's processes start from the interpreter, so freezing the asking account does not freeze the transfer; a login account frozen is its desktop paused, screen and sound, for the length of the transfer. A process forked at the freeze waits on a pipe from the interpreter and thaws the slices when the pipe closes, which it does when the interpreter exits for any reason, so an account is never left frozen.</li>
+        <li><em>End the writers of the source.</em> A process with a file of the items open for writing, or mapped shared and writable, is ended, of whatever account, as a share lets another account's programs reach a tree. A frozen process cannot run its handler for SIGTERM, which is what lets it save and close its files, so it is first moved into a cgroup of its own that is not frozen, which thaws it, then sent SIGTERM, and SIGKILL if it is still there five seconds later. A process that only reads a source file is left frozen: it changes nothing.</li>
+        <li><em>Stage.</em> Under the target account, the destination is found: an existing directory the items go in, or, for one item, the name it is to have in an existing directory, as with <RT·code>cp</RT·code>. A stage is made in the destination directory, <RT·code>.Account-Tree-stage-&lt;random&gt;</RT·code>, mode 0700, on the same file system, so placing is a rename.</li>
+        <li><em>Read and write.</em> A reader under the source account and a writer under the target account, joined by a Unix socket pair, <RT·code>Transfer·Journal.py</RT·code>. The reader walks each item without following a link and sends Man-In-Grey journals in the Transfer language, a few hundred files each: a directory, a file, a link, a named pipe, each with its mode and time; a socket or device file is reported and not made. A file goes as an open descriptor beside the journal, never as bytes in it, opened by the reader under the source account, so the kernel has checked its right to read it. The writer checks each journal as a guard does: well formed; every path relative, without <RT·code>.</RT·code> or <RT·code>..</RT·code>, and in a directory the journal made, so no path passes through a link; each descriptor used once; a link leading outside the item refused unless <RT·code>outside-link</RT·code>; a setuid or setgid bit refused unless <RT·code>setuid</RT·code>. It then plays the journal into the stage from a mount namespace in which every mount but the stage is read-only, <RT·code>Kernel.mount__writable_only</RT·code>, so nothing it writes can land anywhere else. A refused journal ends the transfer with the destination untouched. A file whose size or time changed while it was read is reported, as GNU tar reports one.</li>
+        <li><em>Place.</em> Under the target account, <RT·code>Transfer·Place.py</RT·code>, in two passes. The plan decides every item under the options, against the destination as it is, and checks each receiving directory is writable and not immutable or append only, and that an entry replaced in a directory with the sticky bit is the target's own; a conflict the options refuse stops the transfer before anything is placed. Placing renames with <RT·code>renameat2</RT·code>: a new entry with <RT·code>RENAME_NOREPLACE</RT·code>, so one that appeared since the plan is not replaced. Between the plan and placing, every process attached to an entry that is to be replaced, with a file of it open, read or write, mapped, or as its working directory, is ended as the writers of the source were, so no program goes on with some of its files old and some new; a replaced one with <RT·code>RENAME_EXCHANGE</RT·code>, trading places in one step, so the old entry lands in the stage, and a program that has it open keeps reading it until it closes it. A step that fails undoes the steps done, in reverse. Nothing is written through a link at the destination: every directory is opened with <RT·code>O_NOFOLLOW</RT·code>, and a link is an entry like any other.</li>
+        <li><em>Move.</em> For a move, under the source account, what was read and placed is deleted, deepest first: a file only when it is still the one read, the same device and inode, and a directory only when it is empty, so an entry made during the copy stays.</li>
+        <li><em>End.</em> The stage is deleted under the target account, with what replacing put in it; the accounts are thawed, the holds released, and the tree's notice written.</li>
+      </ol>
+
+      <p>
+        The options, for an item that exists at the destination: <RT·code>refuse</RT·code>, the default, places nothing; <RT·code>replace</RT·code> puts the new item in its place; <RT·code>rename</RT·code> places it as <RT·code>name (1)</RT·code>, or the next free number; <RT·code>merge</RT·code> overlays two directories, placing each entry the old one lacks, merging directories in both, and deciding every other entry in both by <RT·code>update</RT·code>, replaced when the new one is newer, <RT·code>clobber</RT·code>, replaced, <RT·code>skip</RT·code>, the default, or <RT·code>rename</RT·code>. Two links holding the same text are the same entry. An item that is a directory on one side only is decided by the merge choice. On the command line the choices are words, as <RT·code>merge-update</RT·code>; in the window, the files window opened from the Account panel, they are two rows of radio buttons, the merge row offered when merge is chosen, beside check boxes for the other options.
+      </p>
+
+      <p>
+        What a transfer does not give: a program's own consistency. A program frozen partway through saving three related files leaves one new and two old, and only the program knows when its files agree; a program ended with SIGTERM saves or abandons its work as it was written to. A process of an account that runs outside its slice, as one started by root with <RT·code>runuser</RT·code>, is not frozen, though it is ended when it is attached. With <RT·code>live</RT·code> nothing is frozen or ended, the Unix way, and a file changed while it was read is reported. Placing is a series of renames, each atomic; a power cut between two leaves each entry old or new, never half written, and a stage, which the person deletes.</p>
+
+      <p>
+        Views were set aside for this. A view makes a child account's files the parent's to every program the parent runs, which undoes the separation the child account exists for; a symbolic link in the child's home is followed with the parent's rights, unless every view is mounted <RT·code>nosymfollow</RT·code>; and the mounts multiply with the tree, each to be set at each session. A reader and a writer under the two accounts need no mount, and the kernel checks each side with that side's own rights.
+      </p>
+
+      <h1>Sound</h1>
+
+      <p>
+        Sound reaches the accounts of a tree through buses in the login account's PipeWire, the hub, which holds the sound devices. The system issues a login account a grant of sound with <RT·code>Account-Tree_admin sound grant issue</RT·code>; the login account issues permits for bus ends and devices down its tree; each account's connection table names which of its programs go to which bus end. An account reaches a bus end through a FIFO in <RT·code>/run/Account-Tree/bus/</RT·code>, made for it alone, so no account can listen to another except where a permit issued above it lets it. <RT·code>/run/Account-Tree</RT·code> is therefore mode 0711, so accounts pass through it by name. The whole design, and what of it is built, is in <RT·code>design_audio.html</RT·code>; the code is <RT·code>Sound.py</RT·code>.
+      </p>
+
+      <h1>Program and module</h1>
+
+      <ul>
+        <li><RT·code>Account-Tree</RT·code>: the person's program, run under the person's account. Its commands: <RT·code>window</RT·code> and <RT·code>list</RT·code>, given an account; <RT·code>resource</RT·code>; <RT·code>current</RT·code>; <RT·code>enter</RT·code>; <RT·code>account make child</RT·code> and <RT·code>account deallocate</RT·code>, the second asking for the account's full name to be typed unless <RT·code>confirmed</RT·code> is given; and <RT·code>share with</RT·code>, <RT·code>share remove</RT·code> and <RT·code>share list</RT·code>; and <RT·code>sound show</RT·code>, <RT·code>sound permit</RT·code>, <RT·code>sound connection</RT·code> and <RT·code>sound bus</RT·code>; and <RT·code>file list</RT·code>, <RT·code>file copy</RT·code>, <RT·code>file move</RT·code> and <RT·code>file open</RT·code>, each naming a file as <RT·code>&lt;account&gt;:&lt;path&gt;</RT·code>, the path from the account's home unless absolute; account names hold no colon. <RT·code>list</RT·code> and the window read the tree from the names of the system accounts in <RT·code>/etc/passwd</RT·code>, through <RT·code>AccountTree.py</RT·code>, which needs no privilege.</li>
+        <li><RT·code>Account-Tree_admin</RT·code>: the administrator's program, run under root. Its commands: <RT·code>system make</RT·code>, <RT·code>system show</RT·code>, <RT·code>system delete</RT·code> and <RT·code>system configure</RT·code>; <RT·code>storage make</RT·code>, <RT·code>storage show</RT·code> and <RT·code>storage delete</RT·code>, each given a storage's root; <RT·code>storage register</RT·code>, <RT·code>storage unregister</RT·code>, <RT·code>storage plug</RT·code> and <RT·code>storage unplug</RT·code>; <RT·code>account make</RT·code> and <RT·code>account deallocate</RT·code>; <RT·code>is-same-account</RT·code>, <RT·code>is-not-same-account</RT·code>, <RT·code>same-account show</RT·code> and <RT·code>same-account suggest</RT·code>; <RT·code>attach</RT·code> and <RT·code>detach</RT·code>; <RT·code>limit set</RT·code>; <RT·code>share record</RT·code>; <RT·code>workspace make</RT·code>; <RT·code>version</RT·code>; and <RT·code>sound grant issue</RT·code>, <RT·code>sound grant revoke</RT·code> and <RT·code>sound grant show</RT·code>. Detaching is refused while a system account it would unmount has a session.</li>
+        <li><RT·code>Account-Tree_router</RT·code>: the sound router, run under each account by the user unit <RT·code>Account-Tree_router.service</RT·code>; see <RT·code>design_audio.html</RT·code>.</li>
+        <li><RT·code>Account-Tree_install</RT·code> and <RT·code>Account-Tree_teardown</RT·code>: install and remove the programs, the gate and the modules.</li>
+        <li>The request gate, <RT·code>Account_Tree__Gate·Request</RT·code>, built by <RT·code>Account_Tree__Gate.make</RT·code> from Man-In-Grey's gate library, with its guard and interpreter.</li>
+        <li><RT·code>home_present</RT·code>: the PAM check, to be written.</li>
+        <li>The schemas, <RT·code>schema_storage.sql</RT·code> and <RT·code>schema_system.sql</RT·code>. A table added to a schema with <RT·code>CREATE TABLE IF NOT EXISTS</RT·code> is added to a database that lacks it when the database is opened.</li>
+      </ul>
+
+      <p>
+        Each program keeps the RT convention of a command line interface apart from its work functions, and the modules are imported as libraries. No function calls a command. A command packages its arguments, calls a work function, and formats what the function returns; the window calls the same work functions the commands call, and so does a test. For requests these are <RT·code>Request·Composer</RT·code>'s. A work function whose output is for a person, a log or a listing, writes it to the channel; one whose result another function has use for, an access function, returns it, and a single function prints such a list.
+      </p>
+
+      <p>
+        There are two layers, and one boundary between them, the gate. The person's functions compose journals and invoke the gate; <RT·code>Account-Tree</RT·code> and the window import them. At the gate the kernel says who asks, privilege changes, and the guard decides, by the constraints and the records, what the privilege is used for. The interpreters hold the functions that change the system and the records.
+      </p>
+
+      <p>
+        The modules follow Man-In-Grey's naming: a module is a namespace, a file named for a namespace alone is its main module, and a file specific to it carries the namespace before a middle dot. The request language is a namespace whose files parallel Man-In-Grey's own:
+      </p>
+
+      <RT·code>
+        Request·Language.py              the request language's definition
+        Request·Guard.py                 its guard, with its constraints at its top
+        Request·GuardCheck.py            its checks for the guard
+        Request·Record.py                what the guard reads of the records, read only
+        Request·Interpreter.py           its interpreter
+        Request·LibraryInstruction.py    the implementation of its instructions
+        Request·Composer.py              the person's side: composing a request and invoking the gate
+      </RT·code>
+
+      <p>
+        The window, <RT·code>Window.py</RT·code>, is drawn with GTK 4. Every change it makes is a request, through <RT·code>Request·Composer</RT·code>'s work functions, the ones the commands call, and the guard decides. A window runs under its own account and acts with that account's authority, whether it was opened from a shell of the account or from the window of an account above it: clicking a child account asks the gate, with <RT·code>window_open</RT·code>, to start the child's window under the child. So what a window offers is what its account can do, however many windows are on one desktop, and no window carries another account's authority. What an account does to another is done from above, in the parent's window, on the child's row. It shows the window account in panels: Account, Share and Request in the first row; Child account and Allocate in the second; and Sound across the third.
+      </p>
+
+      <ul>
+        <li><em>Account</em>: the name, the system uid, the place in the tree, and the home.</li>
+        <li><em>Request</em>: what each request did, the interpreter's lines, or, when it was refused, why, with the guard's and the gate's lines.</li>
+        <li><em>Child account</em>: a row for each child account: a button opening its window, its session state, read again every five seconds, <RT·code>enter</RT·code>, which opens a terminal, GNOME Console (<RT·code>kgx</RT·code>) when the system has it, else <RT·code>gnome-terminal</RT·code> or <RT·code>xterm</RT·code>, running <RT·code>Account-Tree enter</RT·code>, held open on the error when entering fails, and <RT·code>deallocate</RT·code>, which asks for the child's full name to be typed. Below the rows, making a child account, by its short name. The list is read again when an account is made or deallocated elsewhere.</li>
+        <li><em>Share</em>: the accounts the window account is shared with, from <RT·code>Share.list__member</RT·code>, each with a button ending the share, and an entry for sharing with another, its name relative to the window account or absolute.</li>
+        <li><em>Allocate</em>: a button for each group of the kinds of resource of <RT·code>ResourceKind.py</RT·code>, opening a window of the kinds in the group. A kind with an action, the name of the window's method that does it, is offered: a child account, and sound, which shows the Sound panel. The others are greyed out.</li>
+        <li><em>Sound</em>: see Window in <RT·code>design_audio.html</RT·code>.</li>
+      </ul>
+
+      <p>
+        Each window watches its tree's notice (see Router in <RT·code>design_audio.html</RT·code>): a change made anywhere in the tree, from another window, a command or the administrator, reaches every window of the tree, which reads its panels again. A connection table being edited and not yet saved keeps its text through that. A refused connection table stays in the panel as typed, to be corrected. A window opened before Account-Tree was installed again does not ask the gate in the old form: <RT·code>Request·Composer</RT·code> sees the request language on disk changed and refuses, saying to start the program again. <RT·code>Account-Tree window</RT·code> draws the window itself for the current account, asks <RT·code>window_open</RT·code> for an account below it, and refuses an account above it.
+      </p>
+
+      <p>
+        The record language and the administrator's language are to have the same files, under <RT·code>Record·</RT·code> and <RT·code>Admin·</RT·code>. The code that does the work is in modules of its own, which the libraries of instructions and <RT·code>Account-Tree_admin</RT·code> import:
+      </p>
+
+      <ul>
+        <li><RT·code>AccountTree.py</RT·code>: the system accounts as a tree, read from their names, and the expansion of relative account names.</li>
+        <li><RT·code>ChildAccount.py</RT·code>: making and deallocating a child account.</li>
+        <li><RT·code>Share.py</RT·code>: making, ending, recording and applying shares.</li>
+        <li><RT·code>Sound.py</RT·code>: the sound of a tree: its buses, the permits and their marks, the connection tables, and the FIFOs between the hub and the accounts.</li>
+        <li><RT·code>Notice.py</RT·code>: a tree's notice, written after each change and watched, through <RT·code>Kernel.inotify__watch</RT·code>, by the tree's windows and routers.</li>
+        <li><RT·code>Transfer.py</RT·code>, <RT·code>Transfer·Journal.py</RT·code>, <RT·code>Transfer·Place.py</RT·code>, <RT·code>Transfer·Quiet.py</RT·code>: transfers between accounts, their journals and the writer's checks, placing, and freezing the accounts and ending the processes attached.</li>
+        <li><RT·code>Sound·Router.py</RT·code>: the router's plan, made from the gate's answer, and the router that carries it out in the account's PipeWire.</li>
+        <li><RT·code>Storage.py</RT·code>, <RT·code>StoragePlug.py</RT·code>, <RT·code>System.py</RT·code> and <RT·code>SameAccount.py</RT·code>: the storage databases and attach; plug and unplug, and the lock; the system database and limits; which accounts are the same account, and the settings carried between systems.</li>
+        <li><RT·code>Database.py</RT·code>: the two kinds of database, their hash chain and their schemas. Once the record gate is built, imported by the record interpreter only, so that no root process opens a database.</li>
+        <li><RT·code>SystemAccount.py</RT·code>: reading system accounts directly, through the C library, and changing them through wrappers that run the shadow suite's commands for now. In the future each is to be a direct call: the lines of <RT·code>/etc/passwd</RT·code>, <RT·code>/etc/shadow</RT·code>, <RT·code>/etc/group</RT·code> and <RT·code>/etc/gshadow</RT·code> edited under the C library's lock, <RT·code>lckpwdf</RT·code>, each new file written beside the old one and renamed into place.</li>
+        <li><RT·code>Kernel.py</RT·code>: direct calls, made through ctypes: the idmapped mount through <RT·code>open_tree</RT·code>, <RT·code>mount_setattr</RT·code> and <RT·code>move_mount</RT·code>, unmounting, the mount table, the immutable flag, and login sessions through libsystemd.</li>
+        <li><RT·code>Terminal.py</RT·code>: relaying a terminal to a session's master side.</li>
+        <li><RT·code>SystemConfiguration.py</RT·code> and <RT·code>AccountsService.py</RT·code>: the systemd units and udev rules for plug and unplug, and which accounts the login screen offers.</li>
+        <li><RT·code>Window.py</RT·code> and <RT·code>ResourceKind.py</RT·code>: the resource window and the kinds of resource it shows.</li>
+        <li><RT·code>Common.py</RT·code>: the log and what the other modules share.</li>
+      </ul>
+
+      <p>
+        Where a direct call is not yet written, a wrapper function stands in its place, named for what it does here and commented with the direct call it will become. Keeping the changing functions small and their calls direct also lets them later be moved into the kernel, where an account tree with root at its top fits Linux as it is.
+      </p>
+
+      <h1>State of the code</h1>
+
+      <p>
+        The places where the code differs from the design, as of this document's date. Each is also noted where the text describes it.
+      </p>
+
+      <h2>Defect</h2>
+
+      <ul>
+        <li>None known. The choice of a uid is still made before the transaction opens, in <RT·code>Storage.account__make</RT·code> and <RT·code>is-same-account</RT·code>; every caller now holds <RT·code>StoragePlug.Lock</RT·code>, and the choice is later to move inside the transaction.</li>
+      </ul>
+
+      <h2>Pending change</h2>
+
+      <ul>
+        <li><RT·code>AccountTree.READ_OLD_SEPARATOR</RT·code>, which splits a name on its last <RT·code>_</RT·code> for accounts that still carry the old separator, is removed once none do.</li>
+        <li>The handling of the state <RT·code>deprecated</RT·code> stays only as rows from an earlier version need it: attach does not mount such an account, and deallocation and the guard accept it.</li>
+      </ul>
+
+      <h2>Not yet built</h2>
+
+      <ul>
+        <li>What is left to verify of sound on IdealX; see To verify in <RT·code>design_audio.html</RT·code>.</li>
+        <li>A first run of <RT·code>window_open</RT·code> under systemd, on IdealX: in the test system a stand-in for <RT·code>systemd-run</RT·code> started the window, so a session with <RT·code>PAMName=login</RT·code> and no terminal is yet to be seen.</li>
+        <li>A list, before a transfer, of the programs it would end, to confirm in the files window.</li>
+        <li>Progress of a long transfer in the files window.</li>
+        <li>End sessions and rename on a child's row in the window, and the kinds of resource other than a child account and sound.</li>
+        <li><RT·code>rename</RT·code>.</li>
+        <li>The database account, the record gate, the answer check and the administrator's gate; until then the request interpreter and <RT·code>Account-Tree_admin</RT·code> open the databases under root.</li>
+        <li><RT·code>reconcile</RT·code>, and the unit that attaches storage at boot.</li>
+        <li><RT·code>home_present</RT·code>, the PAM check.</li>
+        <li>The check at <RT·code>storage make</RT·code> that the file system stores 32-bit uids, and the check at attach for database uids that coincide with system uids in use.</li>
+        <li>The initialization scripts of the fallback tool.</li>
+        <li>Requests on accounts of a storage that is neither on <RT·code>/</RT·code> nor registered; see Storage the gate reaches.</li>
+      </ul>
+
+      <h1>Open question</h1>
+
+      <ul>
+        <li>A per-account view of the system: software installed for one account and seen by it alone, through a mount namespace or an overlay of <RT·code>/usr</RT·code>, so that installing needs no administrator.</li>
+        <li>Whether shares are ever to be made between accounts of different storage databases, and where such a share would be recorded.</li>
+        <li>When the request gate moves from setuid root to only the capabilities its requests need: <RT·code>CAP_SYS_ADMIN</RT·code> to mount, <RT·code>CAP_SETUID</RT·code> and <RT·code>CAP_SETGID</RT·code> for sessions, and the file capabilities for accounts and homes.</li>
+        <li>Whether Man-In-Grey is to provide for installing an application's tree beside its library. <RT·code>Account-Tree_install</RT·code> copies the Man-In-Grey modules it needs into its own tree for now.</li>
+        <li>Whether the record gate is a Man-In-Grey gate, as proposed, or the request interpreter instead starts a child that gives up root's uid for the database account's and answers on a pipe. The gate keeps the record work in the same form as every other change, logged and guarded; the child needs no setuid program.</li>
+        <li>A deadline for each gate, so that a hung interpreter, which the asking account cannot signal once the gate has isolated itself, does not hold a request until root ends it. Man-In-Grey lists it as a future feature.</li>
+        <li>Whether an account below a login account is ever to be entered through the login programs as well.</li>
+        <li>How resources other than accounts, storage and sound, such as network zones, are recorded in the database.</li>
+      </ul>
+
+      <h1>Road map</h1>
+
+      <p>
+        Standard 5.0 is the design above; what of it is still to be built is listed under State of the code. Later standards add the following, each described in its own section. A database lists the standards it follows in its <RT·code>standard</RT·code> table, so a database moves to a later standard by listing it, and a program that follows only an earlier one refuses it.
+      </p>
+
+      <ul>
+        <li>6.0: longer account names; keys, for unlocking storage and recognizing it; signed heads; deduplication; deep freeze.</li>
+        <li>7.0: integration of archives and of child copies, and merging of lines; a property file system.</li>
+        <li>Later, version not yet assigned: guests.</li>
+      </ul>
+
+      <p>
+        <em>Guests.</em> A person who plugs storage into someone else's machine and works there, with no administrator introducing it first, makes the machine a display with a processor for whatever storage is brought to it. The guest's storage accounts would be given system accounts at attach, in a band of system uids of their own, recorded in the system map as transient, and deleted at detach, with no rights to anything of the machine's owners. In 5.0 every storage is introduced by the administrator. Guests wait until keys, automatic attach, and the protection of a machine from what a stranger's storage carries, are understood.
+      </p>
+
+      <h1>Standard 6.0</h1>
+
+      <h2>Key</h2>
+
+      <p>
+        In 5.0, databases and systems recognize each other by database uuid and system uuid. 6.0 adds two uses of keys.
+      </p>
+
+      <p>
+        <em>Unlocking storage.</em> A storage's file system is encrypted with LUKS2, which keeps up to 32 key slots, any of which opens it. Each person whose accounts are on the storage has a slot, opened by a passphrase or by a hardware token such as a FIDO2 key. In 5.0 a removable storage is opened this way, by a key enrolled by hand, as described under Plug and unplug. 6.0 adds the system's own slot. When a storage is introduced to a system, the administrator opens it once, and the system adds a slot of its own, with a key it keeps, so that the storage is opened and attached on that system without asking anyone for a password. systemd-cryptenroll already enrolls such slots, and can seal a key in the machine's TPM, the security chip on its motherboard, so that the key is useless away from that machine. A slot can be removed from any machine that can open the storage, which is how a stolen laptop is cut off from it. Opening a storage with a key the system enrolled is also the proof that it is the storage that was introduced, which uuids and hashes cannot give: a fabricated storage cannot be opened with that key. The keys a system keeps make the place they are kept a target in the way <RT·code>/etc/shadow</RT·code> is; sealing them in the TPM is the protection. The disk inside the machine can be treated the same way, its <RT·code>/home</RT·code> opened by the system's own slot at boot, which keeps every storage alike.
+      </p>
+
+      <p>
+        <em>Signed heads.</em> Each database and each system also holds a key pair. Each transaction's hash, which covers every transaction before it, is signed with the private key of the party that wrote it, so that a head can be shown to have been written by whoever holds that key, and not only to follow from the heads before it. The signature is checked with the public key, and the first <RT·code>is-same-account</RT·code> between a system and a storage database records each one's public key in the other's database, alongside its database uuid or system uuid. On attach, each side checks that the other holds the private key matching the public key recorded for it, so a copied database uuid or system uuid alone is refused. A storage is not a running party, so a database's private key is a file on its storage, and a full copy of the database copies the key too; protecting the key, for example inside the storage's encryption, is part of the 6.0 design.
+      </p>
+
+      <p>
+        The migration touches only the identity and acquaintance tables and the programs that read them. A 6.0 database adds the key columns and lists both <RT·code>5.0</RT·code> and <RT·code>6.0</RT·code> in its standard table while keys are exchanged. The system map, uids and the account table are unchanged, because an account is still identified by its database and its database uid.
+      </p>
+
+      <h2>Deduplication</h2>
+
+      <p>
+        A storage gathers copies of the same files, from old archives and from copies made between accounts. On btrfs, two files with the same content can be made to share their extents, after which the content is stored once while the files stay separate: a later write to one of them is written apart from the other. The kernel call that does this, <RT·code>FIDEDUPERANGE</RT·code>, compares the two ranges byte for byte before sharing them, so a false match on a hash cannot corrupt data. Tools such as duperemove and bees find candidates by hashing and leave the comparison to that call.
+      </p>
+
+      <p>
+        A background pass over attached storage, started by a systemd timer through the administrator's gate, does the work. The pass keeps an index of content hashes, gives the kernel call the pairs whose hashes match, and so keeps each storage compacted as it is used. On a file system without shared extents, the pass reports duplicates and changes nothing. The same index serves integration in 7.0.
+      </p>
+
+      <h2>Deep freeze</h2>
+
+      <p>
+        A person's accounts, archives included, do not always fit on one portable storage: 500 GB, say, against more data than that. Most of it is seldom read. Deep freeze divides an account's home into a working part and a frozen part by access time. Files not read for a long time move to the frozen part, which is kept on other storage, and a copy to a storage that cannot hold all of it takes the working part only. Whether the frozen part's directory tree stays visible, with its content brought in when its storage is attached, is open.
+      </p>
+
+      <p>
+        Access times are recorded only when a file system is mounted with <RT·code>atime</RT·code> or <RT·code>relatime</RT·code>. <RT·code>relatime</RT·code>, the Linux default, updates a file's access time at most once a day, which is enough here; under <RT·code>noatime</RT·code> nothing is recorded, and deep freeze cannot work. Bringing a working part back after it was changed elsewhere is the integration problem of 7.0.
+      </p>
+
+      <h1>Standard 7.0</h1>
+
+      <h2>Integration</h2>
+
+      <p>
+        Two kinds of integration are needed. The first brings the files of old archives into the current accounts. The old archives have older, less mature directory structures, and the aim is to place their files in the current structure, not to keep the old structures. The content-hash index kept for deduplication shows which old files already exist in the current tree, under any name, and leaves the rest to be placed.
+      </p>
+
+      <p>
+        The second brings back a child copy: part of an account's home copied to a portable storage, changed there, and returned. Its changes are merged into the original. A change to the directory structure on either side is the hard case, as when a file is moved on one side and changed on the other. Two lines of one storage, described under Copy and branch, are merged the same way.
+      </p>
+
+      <h2>Property file system</h2>
+
+      <p>
+        Both kinds of integration are hard because a file has one place in one tree. A file system organized by properties, or tags, would let a file belong to an old structure and a new one at once, and make a directory a query. Account-Tree's contract with storage is that an account's home is a directory mounted at <RT·code>/home/&lt;system account&gt;</RT·code>, and the mounting is one function in the code. A home provided by a property file system changes that function and nothing else, provided the file system supports idmapped mounts or translates uids itself. At that point the Account-Tree project is expected to fork.
+      </p>
+
+    </RT·article>
+  </body>
+</html>
