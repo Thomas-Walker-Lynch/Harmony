@@ -15,7 +15,7 @@ To create a Harmony-based project, the project administrator performs these step
 3. Rename the Harmony directory to the name of the new project.
 4. Rename the `0pus_Harmony` file to reflect the name of the new project.
 5. Add a line to the `shared/tool/version` file for the new project.
-6. Run `git init -b core_developer_branch` to start your own repository.
+6. Run `git init -b core-developer_branch` to start your own repository.
 
 ## Viewing the Documentation
 
