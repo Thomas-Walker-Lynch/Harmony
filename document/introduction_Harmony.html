@@ -165,7 +165,7 @@
         The developer documents any project-specific build steps in <RT·code>developer/document/build.html</RT·code>. A fresh clone also lacks the project's dependencies, which each team member installs as described beside each dependency in <RT·code>shared/project-dependency</RT·code>.
       </p>
       <p>
-        With Mosaic linked, as <RT·code>shared/project-dependency/Mosaic.init</RT·code> says, a fresh clone checks itself before anything of the project is trusted:
+        With Mosaic linked, as <RT·code>shared/project-dependency/Mosaic.init</RT·code> says, and a JDK linked, as <RT·code>shared/project-dependency/Java.org</RT·code> says, a fresh clone checks itself before anything of the project is trusted:
       </p>
       <RT·code>
         > ./setup developer
@@ -176,7 +176,7 @@
         > test_all run
       </RT·code>
       <p>
-        <RT·code>ExampleGreet_0</RT·code> passing in each language shows the skeleton works on the machine.
+        <RT·code>ExampleGreet_0</RT·code> passing in each language shows the skeleton works on the machine. When a language cannot run, <RT·code>test_all</RT·code> says why. The most common cause is a role shell started before a link was made: the <RT·code>.init</RT·code> files are read when a role is taken on, so leave the shell and take the role on again.
       </p>
 
       <h1>Project dependencies</h1>
@@ -184,7 +184,7 @@
         Harmony is language agnostic. When a project uses C, Python, NodeJS, Java, or other software it did not author, the administrator installs that software as a sibling directory of the project and links it in under <RT·code>shared/project-dependency</RT·code>, with an <RT·code>.init</RT·code> file that every role's setup sources to put the dependency into the environment. Installation notes for each dependency sit beside its <RT·code>.init</RT·code> file, so that each team member can repeat the installation after cloning. The link itself is not tracked: it names a directory that is there only where the dependency was installed, so each clone makes its own, as the notes say.
       </p>
       <p>
-        The directory comes with a <RT·code>project</RT·code> link to the directory holding the project and its siblings, through which dependencies are linked, with Python as an example dependency, and with Mosaic, the test bench, whose link names Mosaic's <RT·code>consumer/</RT·code> directory. The steps are given in <RT·code>administrator/document/how-to_add-project-dependency.html</RT·code>.
+        The directory comes with a <RT·code>project</RT·code> link to the directory holding the project and its siblings, through which dependencies are linked, with Python as an example dependency, with Java, for the Java half of the skeleton's test, and with Mosaic, the test bench, whose link names Mosaic's <RT·code>consumer/</RT·code> directory. The steps are given in <RT·code>administrator/document/how-to_add-project-dependency.html</RT·code>.
       </p>
 
       <h1>Directory names</h1>

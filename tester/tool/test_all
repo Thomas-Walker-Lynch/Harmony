@@ -20,8 +20,12 @@ them, and says what is missing when it cannot; that language's tests are
 then not run, and the run fails:
   Python   Mosaic imports (shared/project-dependency/Mosaic.init puts it on
            PYTHONPATH when a role is taken on)
-  Java     javac and java are on PATH, and Mosaic.jar is on CLASSPATH (put
-           there by Mosaic.init)
+  Java     javac and java are on PATH (Java.init puts a JDK linked at
+           shared/project-dependency/jdk there), and Mosaic.jar is on
+           CLASSPATH (put there by Mosaic.init)
+When a check fails, test_all says which of the causes it found: the link is
+missing or reaches the wrong place, the shell was started before the link or
+the .init file, or the code itself does not load.
 It also checks that consumer/ holds a promoted work product, and that each
 test listed exists. The Java tests are compiled onto tester/scratchpad/Java
 first. Tests that fail through Mosaic's Testbench write their output and
@@ -98,18 +102,47 @@ def list__problem_run(dirpa__tester ,list__test_given):
       problem.append(f"{t.label()} is listed, but {filep.relative_to(dirpa__tester)} does not exist")
   return problem
 
-AFTER_LINK = "link shared/project-dependency/Mosaic to project/Mosaic/consumer, then leave the tester role and take it on again, as Mosaic.init is read when a role is taken on"
+RETAKE = "leave the tester role and take it on again, so the .init files in shared/project-dependency are read"
+LINK_MOSAIC = "link shared/project-dependency/Mosaic to project/Mosaic/consumer, as the notes in Mosaic.init say, then " + RETAKE
+
+def Mosaic__wrong(dirpa__Mosaic ,part):
+  """What to say when the Mosaic link reaches no part, a path inside it."""
+  target = os.readlink(dirpa__Mosaic) if dirpa__Mosaic.is_symlink() else str(dirpa__Mosaic)
+  return f"the Mosaic link, to {target}, reaches no {part}: point it at Mosaic's consumer directory, and in Mosaic build and promote"
+LINK_JDK = "link a JDK at shared/project-dependency/jdk, as shared/project-dependency/Java.org says, or install one on the system, then " + RETAKE
+
+def is__on_path(path ,variable):
+  """True when the environment variable, a list of paths, names path."""
+  for entry in os.environ.get(variable ,"").split(os.pathsep):
+    if entry and os.path.realpath(entry) == os.path.realpath(path): return True
+  return False
 
 def language__problem(language):
-  """None when the language can run its tests here; otherwise what is missing."""
+  """None when the language can run its tests here; otherwise what is
+  missing, and what to do about it. The causes are checked in the order a
+  newcomer meets them: the link, then the shell, then the code itself."""
+  dirpa__dependency = Path(os.environ["REPO_HOME"]) / "shared" / "project-dependency"
+  dirpa__Mosaic = dirpa__dependency / "Mosaic"
   if language == "Python":
-    completed = subprocess.run([sys.executable ,"-B" ,"-c" ,"import Mosaic"] ,stdin=subprocess.DEVNULL ,capture_output=True)
-    if completed.returncode != 0: return "Mosaic does not import: " + AFTER_LINK
+    if not os.path.lexists(dirpa__Mosaic): return "no Mosaic link: " + LINK_MOSAIC
+    if not (dirpa__Mosaic / "Python" / "Mosaic" / "__init__.py").is_file():
+      return Mosaic__wrong(dirpa__Mosaic ,"Python/Mosaic/__init__.py")
+    if not is__on_path(dirpa__Mosaic / "Python" ,"PYTHONPATH"): return "Mosaic is linked, but not on PYTHONPATH in this shell: " + RETAKE
+    completed = subprocess.run([sys.executable ,"-B" ,"-c" ,"import Mosaic"] ,stdin=subprocess.DEVNULL ,capture_output=True ,text=True)
+    if completed.returncode != 0:
+      line_list = completed.stderr.strip().splitlines()
+      return f"import Mosaic fails under {sys.executable}: {line_list[-1] if line_list else 'no message'}"
     return None
   if language == "Java":
     missing = [tool for tool in ("javac" ,"java") if shutil.which(tool) is None]
-    if missing: return f"{' and '.join(missing)} not on PATH: install a JDK, or add it as a project dependency"
-    if not jar__Mosaic(): return "Mosaic.jar is not on CLASSPATH: " + AFTER_LINK
+    if missing:
+      what = f"{' and '.join(missing)} not on PATH"
+      if os.access(dirpa__dependency / "jdk" / "bin" / "javac" ,os.X_OK): return what + ", though a JDK is linked at shared/project-dependency/jdk: " + RETAKE
+      return what + ": " + LINK_JDK
+    if not os.path.lexists(dirpa__Mosaic): return "no Mosaic link: " + LINK_MOSAIC
+    filep__jar = dirpa__Mosaic / "Java" / "Mosaic.jar"
+    if not filep__jar.is_file(): return Mosaic__wrong(dirpa__Mosaic ,"Java/Mosaic.jar")
+    if not jar__Mosaic(): return "Mosaic is linked, but Mosaic.jar is not on CLASSPATH in this shell: " + RETAKE
     return None
   return f"unknown language {language}"
 
